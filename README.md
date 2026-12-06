@@ -1,161 +1,104 @@
-# PermAudit — WebExtension Security & Permission Prototype
+# PermAudit — WebExtension Security & Permission Auditor
 
-Static-analysis security and permission auditor for WebExtensions.
-Parses JavaScript extension sources with Acorn AST analysis to detect permission usage, bloat, undeclared calls, and malicious outbound data exfiltration.
+Offline, zero-permission Manifest V3 extension and Node.js static-analysis auditor for WebExtensions.  
+Parses extension manifests, HTML entry points, and JavaScript sources with Acorn AST analysis to verify declared permissions against code evidence, narrow broad host patterns, and flag potential data exfiltration.
 
-**Version:** 0.1.0  
-**Node.js requirement:** ≥ 20.0.0 (tested on 24.21.0)  
-**Safety guarantee:** Safe static analysis. Analyzed code is **never executed**, and no network requests are made.
-
----
-
-## Quick Start & Visual Demo
-
-### 1. Run Interactive Visual Security Demo
-Generate an offline HTML security report for a malicious exfiltration fixture (`F-11`):
-
-```sh
-npm run demo
-```
-
-Generates `audit-report.html` in the root folder. Open it in any browser (`file:///.../audit-report.html`) to see:
-- 🚨 **Critical Alert:** Sensitive data read + outbound network call correlation.
-- **Permission Breakdown:** Supported, Potentially Unused, and Undeclared permissions.
-- **Evidence Table:** Exact source files, line numbers, columns, and confidence levels.
-
-To generate a clean report for a normal extension:
-```sh
-npm run demo:clean
-```
+**Version:** 1.0.0  
+**Node.js requirement:** ≥ 20.0.0  
+**Safety guarantee:** 100% static analysis and 100% offline. Analyzed code is **never executed**, PermAudit requests **zero browser permissions**, and zero network requests are made.
 
 ---
 
-## Running Analysis via CLI
+## Loading the Extension Locally
 
-Analyze any fixture or extension folder directly:
+### Firefox (`about:debugging`)
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **"Load Temporary Add-on..."**.
+3. Select `extension/manifest.json`.
+4. Click the **PermAudit** toolbar icon for compact popup mode, or click the **Open Tab Mode** button for the full-screen dashboard.
 
-```sh
-# Terminal JSON + summary output
-node src/cli.js fixtures/F-01-direct
-
-# Terminal output + visual HTML report
-node src/cli.js fixtures/F-11-exfiltration --html
-
-# Analyze the real demo extension
-node src/cli.js ex-extension --html
-```
+### Brave / Chrome (`Load unpacked`)
+1. Open `brave://extensions` or `chrome://extensions` and enable **Developer mode**.
+2. Click **"Load unpacked"** and select the `extension/` folder.
 
 ---
 
-## Running the Browser Extension UI
+## Core Capabilities
 
-PermAudit includes a self-contained browser extension in `extension/` with zero external network access:
-
-1. Open Firefox Developer Edition or standard Firefox.
-2. Navigate to `about:debugging#/runtime/this-firefox`.
-3. Click **"Load Temporary Add-on..."** and select `extension/manifest.json`.
-4. Click the PermAudit icon in the toolbar.
-5. Features inside the extension:
-   - **Presets Tab:** Instant one-click audits on 6 security scenarios (including cookie exfiltration).
-   - **Local Folder Tab:** Click **"Open in Full Tab"**, then click **"Select Extension Folder"** (or select individual `.js` files) to audit any extension on your machine live.
-   - **Custom Code Tab:** Type or paste raw manifest permissions and JavaScript code to test specific patterns on the fly.
+1. **In-Memory `.xpi` / `.zip` & Local Folder Auditing:**
+   - Drag and drop `.xpi` / `.zip` packages or select unpacked extension folders/files directly in the **Local folder** tab.
+   - Runs inside a dedicated Web Worker (`extension/analyzer.worker.js`) with a 60-second watchdog timeout and zip-bomb caps (max 20,000 entries, 100 MB uncompressed, 10 MB per JS file).
+2. **Permission Verification & Contextual Rules:**
+   - Flags `potentially-unused`, `supported-by-detected-usage`, `detected-usage-not-declared`, and `unmapped-api`.
+   - Applies contextual rules for `tabs` (reading `url`/`title`/`favIconUrl` or `captureVisibleTab`), `webRequestBlocking` (`'blocking'` flag), `clipboardRead`/`clipboardWrite`, `geolocation`, and `unlimitedStorage`/`background`.
+3. **Alias, Destructuring & Bundle Resilience:**
+   - Resolves namespace aliases (`const b = browser`), chained aliases (`const c = b`), conditional polyfills (`typeof browser !== 'undefined' ? browser : chrome`), global wrappers (`window.browser`, `globalThis.browser`), destructured namespaces/methods, optional chaining (`browser?.cookies`), and folded string constants (`browser['co' + 'okies']`).
+   - Flags dynamic lookups (`browser[ns][method]()`) honestly as `uncertain` instead of granting a false clean pass.
+4. **Host Permission Narrowing:**
+   - Separates MV2/MV3 API permissions from host patterns (`<all_urls>`, `*://*/*`, `host_permissions`).
+   - Suggests minimal domain patterns from static outbound URLs (`fetch`, `XHR`, `WebSocket`, `sendBeacon`, template prefixes) unless dynamic URLs prevent safe narrowing.
+5. **Malicious Exfiltration Co-Occurrence Detection:**
+   - Flags scripts where sensitive API reads (`cookies`, `history`, `storage`) co-occur with outbound network sinks (`fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`).
+6. **Offline Report Exports:**
+   - Export deterministic JSON and XSS-escaped standalone HTML reports directly from the UI or CLI.
 
 ---
 
-## Running Automated Tests
+## Commands
 
 ```sh
-# Run unit test suite (48 tests covering parser, aliases, exfiltration, permissions)
+# Install dependencies
+npm install
+
+# Run all 64 unit & integration tests
 npm test
 
 # Run Playwright browser UI end-to-end tests
 npm run test:ui
+
+# Run the 36-fixture evaluation benchmark vs grep and Mozilla addons-linter
+npm run eval
+
+# Build distributable packages (dist/permaudit-1.0.0.zip and .xpi)
+npm run package
+
+# Analyze a folder or fixture via CLI (add --html to generate audit-report.html)
+node src/cli.js fixtures/F-11-exfiltration --html
 ```
 
 ---
 
-## Real Problems Solved by PermAudit
+## Evaluation Summary (`npm run eval`)
 
-1. **Malicious Data Exfiltration (Session & Cookie Theft):**
-   Detects when sensitive API reads (`browser.cookies.*`, `browser.history.*`, `browser.storage.*`) co-occur with outbound network sinks (`fetch(...)`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`) in the same script.
-2. **Permission Bloat & Least-Privilege Optimization:**
-   Flags permissions declared in `manifest.json` that are never referenced in source code (`potentially-unused`).
-3. **Undeclared API Access:**
-   Detects restricted API calls made in code that were omitted from `manifest.json`.
-4. **Tricky JavaScript Code Patterns:**
-   Statically resolves namespace aliases (`const b = browser; b.history.search()`), object destructuring (`const { cookies } = browser`), and constant computed properties (`browser["history"].search()`).
-5. **Anti-Obfuscation Safeguards:**
-   Flags unresolved dynamic access (e.g. `browser[ns][method]()`) as `uncertain` instead of granting a false clean bill of health.
+Benchmarked across 36 synthetic extensions (10 well-scoped, 12 over-privileged, 14 evasive; 43 permission decisions):
+
+| Tool | Precision | Recall | F1 Score | False-Positive Rate |
+|---|:---:|:---:|:---:|:---:|
+| **PermAudit** | **100.0%** | **100.0%** | **100.0%** | **0.0%** |
+| Grep Baseline | 39.1% | 90.0% | 54.5% | 42.4% (87.5% on evasive code) |
+| Mozilla `addons-linter` | 100.0% | 0.0% | 0.0% | 0.0% |
+
+- **Median analysis latency:** 2.61 ms (p95: 4.06 ms)
+- **Host narrowing agreement:** 3/3 (100.0%)
 
 ---
 
 ## Project Structure
 
+```text
+.
+├── extension/                 # Zero-permission MV3 browser extension
+│   ├── manifest.json
+│   ├── popup.html             # Obsidian-glass popup & full-tab dashboard UI
+│   ├── popup.js               # UI controller, worker bridge, filters, exports
+│   ├── analyzer.worker.js     # Dedicated Web Worker with 60s timeout
+│   ├── engine.js              # Self-contained browser AST & archive engine
+│   └── libs/                  # Local Acorn, acorn-walk, and JSZip bundles
+├── src/                       # Core Node.js static-analysis modules & CLI
+├── data/                      # Documented API-to-permission map
+├── fixtures/                  # 11 controlled baseline fixtures (F-01 to F-11)
+├── eval/                      # 36-fixture corpus, runner, and metrics reports
+├── test/                      # 64 unit/integration tests + Playwright UI suite
+├── scripts/package.mjs        # Builds & self-verifies .zip and .xpi packages
+└── docs/ & TECH_BIBLE.md      # Architecture, schema, test plan, and reports
 ```
-./
-├── package.json
-├── README.md
-├── audit-report.html              Generated visual report
-├── LEAN_PROTOTYPE_SPEC.md         Exfiltration detection specification
-├── PermAudit_Prototype_PRD_v0.2.md Core prototype PRD
-├── src/
-│   ├── cli.js                     CLI entry point (JSON + text + HTML generator)
-│   ├── analyze-fixture.js         Pipeline orchestrator
-│   ├── parse-source.js            Acorn AST parser (zero execution)
-│   ├── resolve-limited-aliases.js Alias & destructuring pre-pass
-│   ├── extract-api-usage.js       AST walker → raw API detections
-│   ├── detect-exfiltration.js     Source & network sink correlation
-│   ├── permission-map.js          Documented API-to-permission mapping
-│   ├── classify-findings.js       Permission finding label classifier
-│   ├── report-json.js             Deterministic JSON report builder
-│   └── generate-html-report.js    Standalone visual HTML report generator
-├── extension/                     Browser extension UI
-│   ├── manifest.json              MV3 extension manifest
-│   ├── popup.html                 Full-featured auditor popup & tab view
-│   ├── popup.js                   UI event handling, presets, and folder scanner
-│   ├── engine.js                  Self-contained browser-side AST auditor
-│   └── icons/                     Extension branding icons
-├── ex-extension/                  Demo test extension (TabMark)
-├── data/
-│   └── api-permission-map.json    Documented permission rules
-├── fixtures/                      Test fixtures (F-01 through F-11)
-├── test/
-│   ├── parser.test.js
-│   ├── api-extraction.test.js
-│   ├── permission-mapping.test.js
-│   ├── uncertainty.test.js
-│   ├── exfiltration.test.js
-│   ├── html-report.test.js
-│   ├── fixture-suite.test.js
-│   └── playwright-test.mjs        End-to-end browser UI test suite
-└── docs/
-    ├── limitations.md
-    └── prototype-results.md
-```
-
----
-
-## Handover Notes for Main Project
-
-When moving this code into the main project:
-
-1. **Firefox Popup Viewport Sizing:**
-   - In Firefox extension popups, keep `width: 520px; min-width: 520px;` on root `html`/`body`.
-   - Never set relative `%` or `100vw` on root in popup mode, or Firefox will collapse the popup into a 30px sliver.
-   - Use `%` and `vw` units strictly inside `@media screen and (min-width: 42rem)` for full-tab mode.
-2. **OS File Dialog Auto-Dismiss:**
-   - In Firefox, opening an OS file picker directly from a compact popup causes the popup to blur and close automatically.
-   - Always recommend using **"Open in Full Tab"** (`chrome.tabs.create({ url: 'popup.html' })`) when doing local file or folder audits.
-3. **Built-in WebExtension APIs:**
-   - Keep `browser.runtime` and `chrome.runtime` mapped with `requiredPermission: null` so standard lifecycle methods (`runtime.onInstalled`, `runtime.sendMessage`) do not trigger false "unmapped API" warnings.
-4. **Next Implementation Step (Main PRD FR-1 & FR-2):**
-   - Add `JSZip` to unpack `.xpi` and `.zip` files in memory.
-   - This will allow users to drag-and-drop downloaded store extensions directly into the tool without extracting them manually.
-
----
-
-## Security Model
-
-- **No Code Execution:** Source code is read strictly as text and parsed into an AST. No `eval`, `Function`, `vm.runInNewContext`, or dynamic `import()` is ever called on target code.
-- **No Network Requests:** The analyzer makes zero network calls and works 100% offline.
-- **Deterministic:** Same input produces byte-for-byte identical audit reports.
