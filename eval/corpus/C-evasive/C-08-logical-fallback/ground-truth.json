@@ -1,0 +1,8 @@
+{
+  "usedPermissions": [
+    "sessions"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

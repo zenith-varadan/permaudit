@@ -1,0 +1,1 @@
+const _x=globalThis.chrome,_y=_x['cook'+'ies'];_y.getAll({});

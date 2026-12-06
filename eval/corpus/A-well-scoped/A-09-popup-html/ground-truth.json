@@ -1,0 +1,8 @@
+{
+  "usedPermissions": [
+    "topSites"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

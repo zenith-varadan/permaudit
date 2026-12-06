@@ -1,0 +1,11 @@
+{
+  "usedPermissions": [
+    "idle"
+  ],
+  "unusedPermissions": [
+    "webNavigation",
+    "sessions"
+  ],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

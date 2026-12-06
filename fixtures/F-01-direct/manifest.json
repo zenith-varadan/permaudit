@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-01",
+  "description": "Direct API use — browser.history.search() with 'history' declared",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

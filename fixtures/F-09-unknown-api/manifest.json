@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-09",
+  "description": "Unknown API — member path not covered by permission map",
+  "permissions": [],
+  "files": ["content.js"]
+}

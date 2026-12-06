@@ -1,0 +1,8 @@
+{
+  "usedPermissions": [
+    "bookmarks"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

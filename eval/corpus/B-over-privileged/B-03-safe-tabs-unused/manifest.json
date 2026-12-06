@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "B-03",
+  "version": "1.0",
+  "permissions": [
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "bg.js"
+  }
+}

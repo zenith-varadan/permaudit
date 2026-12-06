@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "B-11",
+  "version": "1.0",
+  "permissions": [
+    "browsingData",
+    "topSites"
+  ],
+  "background": {
+    "service_worker": "bg.js"
+  }
+}

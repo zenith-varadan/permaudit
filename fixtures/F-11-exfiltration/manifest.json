@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-11",
+  "description": "Exfiltration detection — sensitive cookies read and outbound fetch in same file",
+  "permissions": ["cookies"],
+  "files": ["content.js"]
+}

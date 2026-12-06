@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-03",
+  "description": "Undeclared permission — history API used but 'history' not in manifest",
+  "permissions": ["cookies"],
+  "files": ["content.js"]
+}

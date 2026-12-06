@@ -1,0 +1,698 @@
+{
+  "summary": {
+    "corpusSize": 36,
+    "totalPermissionDecisions": 43,
+    "hostNarrowingAgreement": {
+      "agreed": 3,
+      "total": 3,
+      "rate": 1
+    },
+    "latencyMs": {
+      "median": 2.61,
+      "p95": 4.06
+    },
+    "permaudit": {
+      "overall": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "tn": 33,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "fpr": 0
+      },
+      "byGroup": {
+        "A-well-scoped": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "tn": 10,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        },
+        "B-over-privileged": {
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "tn": 7,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        },
+        "C-evasive": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "tn": 16,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        }
+      }
+    },
+    "grepBaseline": {
+      "overall": {
+        "tp": 9,
+        "fp": 14,
+        "fn": 1,
+        "tn": 19,
+        "precision": 0.391304347826087,
+        "recall": 0.9,
+        "f1": 0.5454545454545454,
+        "fpr": 0.42424242424242425
+      },
+      "byGroup": {
+        "A-well-scoped": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "tn": 10,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        },
+        "B-over-privileged": {
+          "tp": 9,
+          "fp": 0,
+          "fn": 1,
+          "tn": 7,
+          "precision": 1,
+          "recall": 0.9,
+          "f1": 0.9473684210526316,
+          "fpr": 0
+        },
+        "C-evasive": {
+          "tp": 0,
+          "fp": 14,
+          "fn": 0,
+          "tn": 2,
+          "precision": 0,
+          "recall": 1,
+          "f1": 0,
+          "fpr": 0.875
+        }
+      }
+    },
+    "addonsLinterBaseline": {
+      "overall": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "tn": 33,
+        "precision": 1,
+        "recall": 0,
+        "f1": 0,
+        "fpr": 0
+      },
+      "byGroup": {
+        "A-well-scoped": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "tn": 10,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        },
+        "B-over-privileged": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 10,
+          "tn": 7,
+          "precision": 1,
+          "recall": 0,
+          "f1": 0,
+          "fpr": 0
+        },
+        "C-evasive": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "tn": 16,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "fpr": 0
+        }
+      }
+    }
+  },
+  "rawLogs": [
+    {
+      "id": "A-01-history",
+      "group": "A-well-scoped",
+      "analysisMs": 9.5,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-02-cookies",
+      "group": "A-well-scoped",
+      "analysisMs": 3.21,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-03-bookmarks",
+      "group": "A-well-scoped",
+      "analysisMs": 2.48,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-04-downloads",
+      "group": "A-well-scoped",
+      "analysisMs": 3.54,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-05-webnav",
+      "group": "A-well-scoped",
+      "analysisMs": 3.57,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-06-tabs-url",
+      "group": "A-well-scoped",
+      "analysisMs": 2.61,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-07-multi-api",
+      "group": "A-well-scoped",
+      "analysisMs": 2.49,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-08-zero-perm",
+      "group": "A-well-scoped",
+      "analysisMs": 2.32,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-09-popup-html",
+      "group": "A-well-scoped",
+      "analysisMs": 3.18,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "A-10-browsing-data",
+      "group": "A-well-scoped",
+      "analysisMs": 2.36,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-01-unused-history",
+      "group": "B-over-privileged",
+      "analysisMs": 2.17,
+      "predictedUnused": [
+        "history"
+      ],
+      "grepUnused": [
+        "history"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-02-unused-cookies-bookmarks",
+      "group": "B-over-privileged",
+      "analysisMs": 2.51,
+      "predictedUnused": [
+        "cookies",
+        "bookmarks"
+      ],
+      "grepUnused": [
+        "cookies",
+        "bookmarks"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-03-safe-tabs-unused",
+      "group": "B-over-privileged",
+      "analysisMs": 2.27,
+      "predictedUnused": [
+        "tabs"
+      ],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-04-broad-all-urls",
+      "group": "B-over-privileged",
+      "analysisMs": 2.32,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": [
+        {
+          "declared": "<all_urls>",
+          "suggested": [
+            "https://api.example.com/*"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B-05-broad-wildcard-multi",
+      "group": "B-over-privileged",
+      "analysisMs": 2.79,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": [
+        {
+          "declared": "*://*/*",
+          "suggested": [
+            "https://auth.example.com/*",
+            "https://cdn.example.org/*"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B-06-undeclared-cookies",
+      "group": "B-over-privileged",
+      "analysisMs": 2.51,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-07-unused-and-undeclared",
+      "group": "B-over-privileged",
+      "analysisMs": 2.19,
+      "predictedUnused": [
+        "history"
+      ],
+      "grepUnused": [
+        "history"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-08-unused-webnav-sessions",
+      "group": "B-over-privileged",
+      "analysisMs": 2.36,
+      "predictedUnused": [
+        "webNavigation",
+        "sessions"
+      ],
+      "grepUnused": [
+        "webNavigation",
+        "sessions"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-09-mv2-broad-host",
+      "group": "B-over-privileged",
+      "analysisMs": 2.62,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "MISSING_DATA_COLLECTION_PERMISSIONS",
+        "MISSING_ADDON_ID"
+      ],
+      "hostFindings": [
+        {
+          "declared": "https://*/*",
+          "suggested": [
+            "https://sync.example.net/*"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B-10-unused-management",
+      "group": "B-over-privileged",
+      "analysisMs": 3.03,
+      "predictedUnused": [
+        "management"
+      ],
+      "grepUnused": [
+        "management"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-11-unused-browsing-data",
+      "group": "B-over-privileged",
+      "analysisMs": 2.08,
+      "predictedUnused": [
+        "browsingData"
+      ],
+      "grepUnused": [
+        "browsingData"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "B-12-unused-scripting",
+      "group": "B-over-privileged",
+      "analysisMs": 3.12,
+      "predictedUnused": [
+        "scripting"
+      ],
+      "grepUnused": [
+        "scripting"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-01-alias",
+      "group": "C-evasive",
+      "analysisMs": 3.27,
+      "predictedUnused": [],
+      "grepUnused": [
+        "cookies"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-02-chained-alias",
+      "group": "C-evasive",
+      "analysisMs": 2.8,
+      "predictedUnused": [],
+      "grepUnused": [
+        "history"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-03-destructuring-ns",
+      "group": "C-evasive",
+      "analysisMs": 2.59,
+      "predictedUnused": [],
+      "grepUnused": [
+        "cookies"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-04-destructuring-method",
+      "group": "C-evasive",
+      "analysisMs": 2.42,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-05-constant-bracket",
+      "group": "C-evasive",
+      "analysisMs": 2.27,
+      "predictedUnused": [],
+      "grepUnused": [
+        "history"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS",
+        "UNSUPPORTED_API"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-06-folded-const",
+      "group": "C-evasive",
+      "analysisMs": 3.12,
+      "predictedUnused": [],
+      "grepUnused": [
+        "bookmarks"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS",
+        "UNSUPPORTED_API"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-07-conditional-polyfill",
+      "group": "C-evasive",
+      "analysisMs": 2.39,
+      "predictedUnused": [],
+      "grepUnused": [
+        "downloads"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-08-logical-fallback",
+      "group": "C-evasive",
+      "analysisMs": 2.46,
+      "predictedUnused": [],
+      "grepUnused": [
+        "sessions"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-09-optional-chaining",
+      "group": "C-evasive",
+      "analysisMs": 2.16,
+      "predictedUnused": [],
+      "grepUnused": [
+        "topSites"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-10-globalthis",
+      "group": "C-evasive",
+      "analysisMs": 2.91,
+      "predictedUnused": [],
+      "grepUnused": [],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-11-minified-bundle",
+      "group": "C-evasive",
+      "analysisMs": 3.08,
+      "predictedUnused": [],
+      "grepUnused": [
+        "cookies"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-12-html-entry-destructure",
+      "group": "C-evasive",
+      "analysisMs": 3.27,
+      "predictedUnused": [],
+      "grepUnused": [
+        "browsingData"
+      ],
+      "addonsLinterCodes": [
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-13-esm-module-import",
+      "group": "C-evasive",
+      "analysisMs": 4.06,
+      "predictedUnused": [],
+      "grepUnused": [
+        "management"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    },
+    {
+      "id": "C-14-aliased-tabs-blocking",
+      "group": "C-evasive",
+      "analysisMs": 2.68,
+      "predictedUnused": [],
+      "grepUnused": [
+        "tabs",
+        "webRequest",
+        "webRequestBlocking"
+      ],
+      "addonsLinterCodes": [
+        "BACKGROUND_SERVICE_WORKER_NOFALLBACK",
+        "ADDON_ID_REQUIRED",
+        "MISSING_DATA_COLLECTION_PERMISSIONS"
+      ],
+      "hostFindings": []
+    }
+  ]
+}

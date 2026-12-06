@@ -1,0 +1,12 @@
+{
+  "usedPermissions": [
+    "cookies"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {
+    "<all_urls>": [
+      "https://api.example.com/*"
+    ]
+  }
+}

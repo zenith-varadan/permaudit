@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & package artifacts
+dist/
+
+# Prototype backups
+main project prototype - Copy/
+old code/
+
+# Test output & screenshots
+screenshot*.png
+audit-report.html
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS metadata
+.DS_Store
+Thumbs.db

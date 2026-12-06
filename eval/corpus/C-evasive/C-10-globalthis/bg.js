@@ -1,0 +1,1 @@
+globalThis.browser.webNavigation.getAllFrames({ tabId: 1 });

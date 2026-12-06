@@ -1,0 +1,1 @@
+browser.webNavigation.onCompleted.addListener(() => {});

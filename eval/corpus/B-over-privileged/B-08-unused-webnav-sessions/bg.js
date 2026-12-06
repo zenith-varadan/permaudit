@@ -1,0 +1,1 @@
+browser.idle.queryState(60);

@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-10",
+  "description": "Multi-file — permission evidence in second listed file",
+  "permissions": ["history", "cookies"],
+  "files": ["background.js", "content.js"]
+}

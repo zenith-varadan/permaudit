@@ -1,0 +1,1 @@
+export function checkApps(){ const m = browser; m.management.getAll(); }

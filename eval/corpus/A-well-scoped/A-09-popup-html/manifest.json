@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "A-09",
+  "version": "1.0",
+  "permissions": [
+    "topSites"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

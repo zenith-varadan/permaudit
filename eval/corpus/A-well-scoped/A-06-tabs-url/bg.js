@@ -1,0 +1,1 @@
+browser.tabs.query({ url: 'https://example.com/*' });

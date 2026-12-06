@@ -1,0 +1,28 @@
+{
+  "name": "permaudit-prototype",
+  "version": "0.1.0",
+  "description": "PermAudit static-analysis prototype — validates AST-based WebExtension permission auditing",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "analyze": "node src/cli.js",
+    "demo": "node src/cli.js fixtures/F-11-exfiltration --html",
+    "demo:clean": "node src/cli.js fixtures/F-01-direct --html",
+    "test": "node --test test/*.test.js",
+    "test:ui": "node test/playwright-test.mjs",
+    "eval": "node eval/run-eval.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "acorn": "^8.14.1",
+    "acorn-walk": "^8.3.4",
+    "jszip": "^3.10.2"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "addons-linter": "^10.16.0"
+  }
+}

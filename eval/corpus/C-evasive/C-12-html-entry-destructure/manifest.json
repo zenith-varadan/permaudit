@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "C-12",
+  "version": "1.0",
+  "permissions": [
+    "browsingData"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

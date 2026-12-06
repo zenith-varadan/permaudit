@@ -1,0 +1,1 @@
+browser['history'].search({});

@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-08",
+  "description": "Parse error — invalid JavaScript syntax",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

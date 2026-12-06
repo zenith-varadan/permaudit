@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "C-13",
+  "version": "1.0",
+  "permissions": [
+    "management"
+  ],
+  "background": {
+    "service_worker": "bg.js",
+    "type": "module"
+  }
+}

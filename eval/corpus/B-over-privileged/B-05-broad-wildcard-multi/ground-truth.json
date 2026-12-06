@@ -1,0 +1,11 @@
+{
+  "usedPermissions": [],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {
+    "*://*/*": [
+      "https://auth.example.com/*",
+      "https://cdn.example.org/*"
+    ]
+  }
+}

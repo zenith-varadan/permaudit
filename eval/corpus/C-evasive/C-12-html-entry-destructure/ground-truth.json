@@ -1,0 +1,8 @@
+{
+  "usedPermissions": [
+    "browsingData"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

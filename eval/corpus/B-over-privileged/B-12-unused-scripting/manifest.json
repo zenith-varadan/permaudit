@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "B-12",
+  "version": "1.0",
+  "permissions": [
+    "scripting",
+    "cookies"
+  ],
+  "background": {
+    "service_worker": "bg.js"
+  }
+}

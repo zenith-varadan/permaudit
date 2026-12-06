@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-04",
+  "description": "Namespace alias — const b = browser; b.history.search(...)",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

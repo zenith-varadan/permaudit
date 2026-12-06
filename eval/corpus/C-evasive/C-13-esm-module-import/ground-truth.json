@@ -1,0 +1,8 @@
+{
+  "usedPermissions": [
+    "management"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

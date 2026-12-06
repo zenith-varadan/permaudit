@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-02",
+  "description": "Potentially unused — 'history' declared but no history API reference present",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

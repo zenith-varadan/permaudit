@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-07",
+  "description": "Dynamic unresolved access — browser[namespace][method](...)",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

@@ -1,0 +1,12 @@
+{
+  "usedPermissions": [
+    "history"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {
+    "https://*/*": [
+      "https://sync.example.net/*"
+    ]
+  }
+}

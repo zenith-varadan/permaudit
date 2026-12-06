@@ -1,0 +1,11 @@
+{
+  "usedPermissions": [
+    "downloads"
+  ],
+  "unusedPermissions": [
+    "cookies",
+    "bookmarks"
+  ],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

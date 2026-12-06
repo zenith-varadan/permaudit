@@ -1,0 +1,807 @@
+/**
+ * extension/popup.js
+ * Wires the browser extension UI to the in-browser PermAudit engine.
+ */
+
+document.addEventListener('DOMContentLoaded', () => {
+  const manifestInput = document.getElementById('manifestInput');
+  const codeInput = document.getElementById('codeInput');
+  const btnRunAudit = document.getElementById('btnRunAudit');
+  const btnOpenTab = document.getElementById('btnOpenTab');
+  const presetsContainer = document.getElementById('presetsContainer');
+
+  const resultsArea = document.getElementById('resultsArea');
+  const statusBanner = document.getElementById('statusBanner');
+  const statusText = document.getElementById('statusText');
+  const statusTag = document.getElementById('statusTag');
+
+  const statApis = document.getElementById('statApis');
+  const statFindings = document.getElementById('statFindings');
+  const statExfil = document.getElementById('statExfil');
+  const statUnresolved = document.getElementById('statUnresolved');
+
+  const exfilArea = document.getElementById('exfilArea');
+  const findingsBody = document.getElementById('findingsBody');
+  const evidenceBody = document.getElementById('evidenceBody');
+
+  const tabBtnPresets = document.getElementById('tabBtnPresets');
+  const tabBtnFolder = document.getElementById('tabBtnFolder');
+  const tabBtnCustom = document.getElementById('tabBtnCustom');
+  const panePresets = document.getElementById('panePresets');
+  const paneFolder = document.getElementById('paneFolder');
+  const paneCustom = document.getElementById('paneCustom');
+
+  let currentTab = 'presets';
+  let presetReport = null;
+  let folderReport = null;
+  let customReport = null;
+
+  const tabSlider = document.getElementById('tabSlider');
+  const TAB_ORDER = { presets: 0, folder: 1, custom: 2 };
+
+  function positionTabSlider(activeBtn) {
+    if (!tabSlider || !activeBtn) return;
+    tabSlider.style.width = `${activeBtn.offsetWidth}px`;
+    tabSlider.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+  }
+
+  function setActiveTab(activeBtn, activePane, tabName) {
+    const prevIdx = TAB_ORDER[currentTab] ?? 0;
+    const nextIdx = TAB_ORDER[tabName] ?? 0;
+    const slideClass =
+      nextIdx > prevIdx ? 'animate-slide-right' : nextIdx < prevIdx ? 'animate-slide-left' : 'animate-enter';
+
+    currentTab = tabName;
+    [tabBtnPresets, tabBtnFolder, tabBtnCustom].forEach(btn => {
+      if (!btn) return;
+      btn.classList.remove('active');
+      btn.setAttribute('aria-selected', 'false');
+    });
+    [panePresets, paneFolder, paneCustom].forEach(pane => {
+      if (pane) pane.style.display = 'none';
+    });
+    if (activeBtn) {
+      activeBtn.classList.add('active');
+      activeBtn.setAttribute('aria-selected', 'true');
+      positionTabSlider(activeBtn);
+    }
+    if (activePane) {
+      activePane.style.display = 'block';
+      activePane.classList.remove('animate-enter', 'animate-slide-right', 'animate-slide-left');
+      void activePane.offsetWidth;
+      activePane.classList.add(slideClass);
+    }
+
+    // Only show audit results that belong to the active tab
+    if (tabName === 'presets') {
+      if (presetReport) {
+        renderResults(presetReport);
+      } else {
+        resultsArea.style.display = 'none';
+      }
+    } else if (tabName === 'folder') {
+      if (folderReport) {
+        renderResults(folderReport);
+      } else {
+        resultsArea.style.display = 'none';
+      }
+    } else if (tabName === 'custom') {
+      if (customReport) {
+        renderResults(customReport);
+      } else {
+        resultsArea.style.display = 'none';
+      }
+    }
+  }
+
+  if (tabBtnPresets) {
+    tabBtnPresets.addEventListener('click', () => setActiveTab(tabBtnPresets, panePresets, 'presets'));
+  }
+  if (tabBtnFolder) {
+    tabBtnFolder.addEventListener('click', () => setActiveTab(tabBtnFolder, paneFolder, 'folder'));
+  }
+  if (tabBtnCustom) {
+    tabBtnCustom.addEventListener('click', () => setActiveTab(tabBtnCustom, paneCustom, 'custom'));
+  }
+
+  // Local Folder & File Picker
+  const folderInput = document.getElementById('folderInput');
+  const filesInput = document.getElementById('filesInput');
+  const btnSelectFolder = document.getElementById('btnSelectFolder');
+  const btnSelectFiles = document.getElementById('btnSelectFiles');
+  const btnOpenFolderTab = document.getElementById('btnOpenFolderTab');
+  const folderStatus = document.getElementById('folderStatus');
+
+  if (btnSelectFolder && folderInput) {
+    btnSelectFolder.addEventListener('click', () => folderInput.click());
+  }
+  if (btnSelectFiles && filesInput) {
+    btnSelectFiles.addEventListener('click', () => filesInput.click());
+  }
+  if (btnOpenFolderTab) {
+    btnOpenFolderTab.addEventListener('click', () => {
+      const url = location.href.split('?')[0] + '?tab=folder&launch=1';
+      if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url });
+      } else {
+        window.open(url, '_blank');
+      }
+    });
+  }
+
+  const WORKER_TIMEOUT_MS = 60000;
+
+  async function runAuditAsync(payload) {
+    // Use Web Worker when running inside an extension page (moz-extension:// or chrome-extension://)
+    if (typeof Worker !== 'undefined' && location.protocol !== 'file:') {
+      try {
+        return await new Promise((resolve, reject) => {
+          const worker = new Worker('analyzer.worker.js');
+          const id = Date.now() + Math.random();
+          const timer = setTimeout(() => {
+            worker.terminate();
+            reject(new Error('Analysis timed out after 60 seconds.'));
+          }, WORKER_TIMEOUT_MS);
+
+          worker.onmessage = (event) => {
+            if (!event.data || event.data.id !== id) return;
+            clearTimeout(timer);
+            worker.terminate();
+            if (event.data.ok) {
+              resolve(event.data.report);
+            } else {
+              reject(new Error(event.data.error || 'Worker analysis failed.'));
+            }
+          };
+
+          worker.onerror = (err) => {
+            clearTimeout(timer);
+            worker.terminate();
+            reject(new Error(err.message || 'Worker execution failed.'));
+          };
+
+          worker.postMessage({ id, ...payload });
+        });
+      } catch (workerErr) {
+        console.warn('Worker fallback to main thread:', workerErr.message);
+      }
+    }
+
+    // Fallback for file:// test environment or restricted worker contexts
+    const start = performance.now();
+    if (payload.type === 'audit-archive') {
+      const unpacked = await window.PermAudit.unpackArchive(payload.buffer);
+      const targetManifest = {
+        ...unpacked.manifest,
+        fixtureId: unpacked.manifest.name || payload.filename || 'archive.xpi',
+      };
+      const report = window.PermAudit.runPermAudit({
+        manifest: targetManifest,
+        files: unpacked.files,
+      });
+      return {
+        ...report,
+        analysisMs: Math.round(performance.now() - start),
+        unpackStats: unpacked.stats,
+      };
+    }
+    const report = window.PermAudit.runPermAudit({
+      manifest: payload.manifest,
+      files: payload.files,
+    });
+    return { ...report, analysisMs: Math.round(performance.now() - start) };
+  }
+
+  const folderErrorCard = document.getElementById('folderErrorCard');
+
+  function setFolderError(message) {
+    if (!folderErrorCard) return;
+    if (!message) {
+      folderErrorCard.style.display = 'none';
+      folderErrorCard.textContent = '';
+      return;
+    }
+    folderErrorCard.style.display = 'block';
+    folderErrorCard.innerHTML = `<div class="risk-title">Could Not Audit Selection</div><div class="risk-detail">${escapeHtml(message)}</div>`;
+  }
+
+  function setFolderLoading(isLoading, statusMsg) {
+    if (btnSelectFolder) btnSelectFolder.disabled = isLoading;
+    if (btnSelectFiles) btnSelectFiles.disabled = isLoading;
+    if (folderStatus && statusMsg !== undefined) folderStatus.textContent = statusMsg;
+  }
+
+  async function handleSelectedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    setFolderError(null);
+
+    // Check if user dropped/selected an .xpi or .zip archive
+    const archiveFile = files.find(f => /\.(xpi|zip)$/i.test(f.name));
+    if (archiveFile) {
+      setFolderLoading(true, `Unpacking ${archiveFile.name}...`);
+      try {
+        const buffer = await archiveFile.arrayBuffer();
+        folderReport = await runAuditAsync({
+          type: 'audit-archive',
+          buffer,
+          filename: archiveFile.name,
+        });
+        const permCount = (folderReport.declaredPermissions || []).length + (folderReport.hostPermissions || []).length;
+        const jsCount = folderReport.unpackStats ? folderReport.unpackStats.extractedFiles : 0;
+        setFolderLoading(false, `Scanned ${folderReport.fixtureId}: ${jsCount} file(s), ${permCount} permission(s) in ${folderReport.analysisMs || 0} ms.`);
+        renderResults(folderReport);
+      } catch (err) {
+        setFolderLoading(false, 'Archive audit failed.');
+        setFolderError(err.message);
+      }
+      return;
+    }
+
+    setFolderLoading(true, `Reading ${files.length} file(s)...`);
+
+    // Normalize relative paths (strip top-level folder prefix from webkitdirectory uploads)
+    function getRelPath(f) {
+      const raw = (f.webkitRelativePath || f.name).replace(/\\/g, '/');
+      if (f.webkitRelativePath && raw.includes('/')) {
+        return raw.slice(raw.indexOf('/') + 1);
+      }
+      return raw;
+    }
+
+    // Locate root manifest.json
+    const manifestFile = files.find(f => getRelPath(f).toLowerCase() === 'manifest.json') ||
+                         files.find(f => f.name.toLowerCase() === 'manifest.json');
+    let parsedManifest = { permissions: [] };
+    let extName = 'Selected Extension';
+
+    if (manifestFile) {
+      try {
+        const text = await manifestFile.text();
+        const parsed = JSON.parse(text);
+        parsedManifest = parsed;
+        if (parsed.name) extName = parsed.name;
+      } catch (err) {
+        setFolderLoading(false, 'Invalid manifest.json.');
+        setFolderError(`Failed to parse manifest.json: ${err.message}`);
+        return;
+      }
+    }
+
+    // Filter JS and HTML source files (ignore node_modules, .git, etc.)
+    const sourceFiles = files.filter(f => {
+      const path = getRelPath(f).toLowerCase();
+      return /\.(js|mjs|html|htm)$/i.test(path) && !path.includes('node_modules') && !path.includes('.git');
+    });
+
+    if (sourceFiles.length === 0 && !manifestFile) {
+      setFolderLoading(false, '');
+      setFolderError('No manifest.json, .xpi/.zip package, or .js files were found in your selection.');
+      return;
+    }
+
+    const filePayloads = [];
+    let jsCount = 0;
+    for (const srcFile of sourceFiles) {
+      try {
+        const rel = getRelPath(srcFile);
+        const content = await srcFile.text();
+        filePayloads.push({ name: rel, content });
+        if (/\.(js|mjs)$/i.test(rel)) jsCount++;
+      } catch (err) {
+        console.error('Failed to read file:', srcFile.name, err);
+      }
+    }
+
+    try {
+      folderReport = await runAuditAsync({
+        type: 'audit-files',
+        manifest: parsedManifest,
+        files: filePayloads.length > 0 ? filePayloads : [{ name: 'manifest.json', content: '' }],
+      });
+      const permCount = (parsedManifest.permissions || []).length + (parsedManifest.host_permissions || []).length;
+      setFolderLoading(false, `Scanned ${extName}: ${jsCount} JS file(s), ${permCount} declared permission(s).`);
+      renderResults(folderReport);
+    } catch (err) {
+      setFolderLoading(false, 'Audit failed.');
+      setFolderError(err.message);
+    }
+  }
+
+  if (folderInput) {
+    folderInput.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
+  }
+  if (filesInput) {
+    filesInput.addEventListener('change', (e) => handleSelectedFiles(e.target.files));
+  }
+
+  // Drag-and-drop support on Drop Zone
+  const dropZone = document.getElementById('dropZone');
+  if (dropZone) {
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = 'var(--primary)';
+      dropZone.style.background = 'rgba(244, 244, 245, 0.08)';
+    });
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.style.borderColor = '';
+      dropZone.style.background = '';
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = '';
+      dropZone.style.background = '';
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        handleSelectedFiles(e.dataTransfer.files);
+      }
+    });
+  }
+
+  // Full Tab Button
+  btnOpenTab.addEventListener('click', () => {
+    const base = location.href.split('?')[0];
+    const url = `${base}?launch=1`;
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+      chrome.tabs.create({ url });
+    } else {
+      window.open(url, '_blank');
+    }
+  });
+
+  // Render Presets
+  const presets = window.PermAudit.PRESETS;
+  for (const [key, preset] of Object.entries(presets)) {
+    const btn = document.createElement('button');
+    btn.className = 'preset-btn';
+    btn.dataset.preset = key;
+    btn.innerHTML = `
+      <span class="preset-name">${escapeHtml(preset.name)}</span>
+      <span class="preset-desc">${escapeHtml(preset.description)}</span>
+    `;
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      manifestInput.value = JSON.stringify(preset.manifest.permissions || [], null, 2);
+      codeInput.value = preset.files[0].content;
+      executeAudit();
+    });
+    presetsContainer.appendChild(btn);
+  }
+
+  // Run Audit Button
+  btnRunAudit.addEventListener('click', executeAudit);
+
+  function executeAudit() {
+    let permissions = [];
+    try {
+      const parsed = JSON.parse(manifestInput.value);
+      permissions = Array.isArray(parsed) ? parsed : parsed.permissions || [];
+    } catch {
+      permissions = manifestInput.value
+        .split(',')
+        .map(s => s.trim().replace(/["'[\]]/g, ''))
+        .filter(Boolean);
+    }
+
+    const code = codeInput.value;
+
+    const report = window.PermAudit.runPermAudit({
+      manifest: { permissions },
+      files: [{ name: 'extension.js', content: code }],
+    });
+
+    if (currentTab === 'presets') {
+      presetReport = report;
+    } else {
+      customReport = report;
+    }
+
+    renderResults(report);
+  }
+
+  let activeFindingFilter = 'all';
+
+  const filterContainer = document.getElementById('findingFilters');
+  if (filterContainer) {
+    filterContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn) return;
+      activeFindingFilter = btn.dataset.filter || 'all';
+      filterContainer.querySelectorAll('.filter-pill').forEach(p => {
+        p.classList.remove('active');
+        p.setAttribute('aria-pressed', 'false');
+      });
+      btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
+      const current = getActiveReport();
+      if (current) renderFindingsTable(current);
+    });
+  }
+
+  function renderFindingsTable(report) {
+    const filtered = activeFindingFilter === 'all'
+      ? report.findings
+      : report.findings.filter(f => f.label === activeFindingFilter);
+
+    if (filtered.length === 0) {
+      findingsBody.innerHTML = `<tr><td colspan="3" style="color: var(--text-muted); text-align: center;">No findings match filter '${escapeHtml(activeFindingFilter)}'.</td></tr>`;
+      return;
+    }
+
+    findingsBody.innerHTML = filtered
+      .map(f => {
+        let badgeClass = 'badge-success';
+        let badgeText = 'Supported';
+        if (f.label === 'potentially-unused') {
+          badgeClass = 'badge-warning';
+          badgeText = 'Unused';
+        }
+        if (f.label === 'detected-usage-not-declared') {
+          badgeClass = 'badge-danger';
+          badgeText = 'Undeclared';
+        }
+        if (f.label === 'uncertain') {
+          badgeClass = 'badge-warning';
+          badgeText = 'Uncertain';
+        }
+        if (f.label === 'unmapped-api') {
+          badgeClass = 'badge-info';
+          badgeText = 'Unmapped';
+        }
+        if (f.label === 'info') {
+          badgeClass = 'badge-info';
+          badgeText = 'Info';
+        }
+
+        const evidenceFiles = (f.evidence || [])
+          .map(e => `${e.file ? e.file + ' ' : ''}L${e.line}`)
+          .filter(Boolean);
+        const evidenceNote = evidenceFiles.length > 0
+          ? `<div style="margin-top: 3px; font-size: 10px; color: var(--text-muted); font-family: var(--mono);">${evidenceFiles.length} call(s): ${evidenceFiles.slice(0, 3).join(', ')}${evidenceFiles.length > 3 ? '...' : ''}</div>`
+          : '';
+
+        return `
+          <tr>
+            <td><code>${escapeHtml(f.permission ?? 'n/a')}</code></td>
+            <td><span class="badge ${badgeClass}" title="${escapeHtml(f.label)}">${escapeHtml(badgeText)}</span></td>
+            <td>${escapeHtml(f.description)}${evidenceNote}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function renderHostAccess(report) {
+    const hostBody = document.getElementById('hostAccessBody');
+    if (!hostBody) return;
+    const hostPerms = report.hostPermissions || [];
+    const hostFindings = report.hostFindings || [];
+    const observed = report.observedOrigins || [];
+
+    if (hostPerms.length === 0 && observed.length === 0) {
+      hostBody.innerHTML = `<tr><td colspan="3" style="color: var(--text-muted); text-align: center;">No host permissions or external URLs detected.</td></tr>`;
+      return;
+    }
+
+    const rows = [];
+    for (const host of hostPerms) {
+      const finding = hostFindings.find(f => f.declared === host);
+      if (finding && finding.canNarrow) {
+        rows.push(`
+          <tr>
+            <td><code>${escapeHtml(host)}</code></td>
+            <td><span class="badge badge-warning">Broad</span></td>
+            <td>Suggest narrowing to: ${finding.suggested.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')}</td>
+          </tr>
+        `);
+      } else if (finding) {
+        rows.push(`
+          <tr>
+            <td><code>${escapeHtml(host)}</code></td>
+            <td><span class="badge badge-info">Broad</span></td>
+            <td>${escapeHtml(finding.description)}</td>
+          </tr>
+        `);
+      } else {
+        rows.push(`
+          <tr>
+            <td><code>${escapeHtml(host)}</code></td>
+            <td><span class="badge badge-success">Scoped</span></td>
+            <td>Declared host pattern (${observed.length} observed origin(s) in code).</td>
+          </tr>
+        `);
+      }
+    }
+
+    if (hostPerms.length === 0 && observed.length > 0) {
+      rows.push(`
+        <tr>
+          <td><span style="color: var(--text-muted);">None declared</span></td>
+          <td><span class="badge badge-info">Observed</span></td>
+          <td>Outbound URLs: ${observed.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')}</td>
+        </tr>
+      `);
+    }
+
+    hostBody.innerHTML = rows.join('');
+  }
+
+  function renderResults(report) {
+    resultsArea.style.display = 'block';
+    activeFindingFilter = 'all';
+    if (filterContainer) {
+      filterContainer.querySelectorAll('.filter-pill').forEach(p => {
+        p.classList.toggle('active', p.dataset.filter === 'all');
+      });
+    }
+
+    const hasExfil = (report.exfiltrationRisks?.length || 0) > 0;
+    const hasUnused = report.findings.some(f => f.label === 'potentially-unused');
+    const hasUndeclared = report.findings.some(f => f.label === 'detected-usage-not-declared');
+    const hasUnresolved = (report.unresolvedAccesses?.length || 0) > 0;
+    const hasParseErrors = (report.parseErrors?.length || 0) > 0;
+
+    // Status Banner
+    statusBanner.className = 'status-banner';
+    if (hasExfil) {
+      statusBanner.classList.add('status-danger');
+      statusText.textContent = 'Critical: Potential Data Exfiltration Detected';
+      statusTag.className = 'badge badge-danger';
+      statusTag.textContent = 'Critical';
+    } else if (hasUndeclared) {
+      statusBanner.classList.add('status-danger');
+      statusText.textContent = 'Warning: Undeclared Permission Usage';
+      statusTag.className = 'badge badge-danger';
+      statusTag.textContent = 'Undeclared';
+    } else if (hasUnused) {
+      statusBanner.classList.add('status-warning');
+      statusText.textContent = 'Notice: Declared Permissions Unused';
+      statusTag.className = 'badge badge-warning';
+      statusTag.textContent = 'Unused';
+    } else if (hasUnresolved || hasParseErrors) {
+      statusBanner.classList.add('status-warning');
+      statusText.textContent = 'Notice: Dynamic or Incomplete Code Analysis';
+      statusTag.className = 'badge badge-warning';
+      statusTag.textContent = 'Uncertain';
+    } else {
+      statusBanner.classList.add('status-safe');
+      statusText.textContent = 'Verified: Declared Permissions Supported by Code';
+      statusTag.className = 'badge badge-success';
+      statusTag.textContent = 'Verified';
+    }
+
+    // Stats
+    statApis.textContent = report.detectedApis.length;
+    statFindings.textContent = report.findings.length;
+    statExfil.textContent = report.exfiltrationRisks?.length || 0;
+    statUnresolved.textContent = report.unresolvedAccesses.length;
+
+    // Exfiltration Card
+    if (hasExfil) {
+      exfilArea.innerHTML = report.exfiltrationRisks
+        .map(
+          r => `
+        <div class="risk-alert-card">
+          <div class="risk-title">Potential Data Exfiltration Risk</div>
+          <div class="risk-detail">${escapeHtml(r.description)}</div>
+          <div class="risk-sub">
+            Sensitive Read: <code>${escapeHtml(r.sources.join(', '))}</code> (Line ${r.lines.source})<br>
+            Network Sink: <code>${escapeHtml(r.sinks.join(', '))}</code> (Line ${r.lines.sink})
+          </div>
+        </div>
+      `
+        )
+        .join('');
+    } else {
+      exfilArea.innerHTML = '';
+    }
+
+    // Findings & Host Access
+    renderFindingsTable(report);
+    renderHostAccess(report);
+
+    // Evidence Body with XSS-safe snippet preview
+    if (report.detectedApis.length === 0) {
+      evidenceBody.innerHTML = `<tr><td colspan="4" style="color: var(--text-muted); text-align: center;">No WebExtension APIs called in code.</td></tr>`;
+    } else {
+      evidenceBody.innerHTML = report.detectedApis
+        .map(
+          a => `
+        <tr>
+          <td><span style="color: var(--text-muted); font-family: var(--mono); font-size: 10px;">${a.file ? escapeHtml(a.file) + ' ' : ''}</span>Line ${a.line}, Col ${a.column}</td>
+          <td>
+            <code>${escapeHtml(a.apiPath)}</code>
+            ${a.snippet ? `<div class="snippet-line">${escapeHtml(a.snippet)}</div>` : ''}
+          </td>
+          <td><span style="background: rgba(255,255,255,0.06); padding: 0.1rem 0.35rem; border-radius: 3px;">${escapeHtml(a.detectionMethod)}</span></td>
+          <td style="color: ${a.confidence === 'high' ? 'var(--success)' : 'var(--warning)'}; font-weight: 600;">${escapeHtml(a.confidence)}</td>
+        </tr>
+      `
+        )
+        .join('');
+    }
+
+    // Parse errors & unresolved dynamic accesses diagnostics
+    const diagSection = document.getElementById('diagnosticsSection');
+    const diagBody = document.getElementById('diagnosticsBody');
+    if (diagSection && diagBody) {
+      const diags = [
+        ...(report.parseErrors || []).map(e => ({
+          loc: `${e.file || 'unknown'}${e.line ? ':' + e.line : ''}`,
+          type: 'Parse Error',
+          badge: 'badge-danger',
+          detail: e.message || 'Syntax error prevented parsing.',
+        })),
+        ...(report.unresolvedAccesses || []).map(u => ({
+          loc: `${u.file || 'unknown'}:${u.line}`,
+          type: 'Dynamic Access',
+          badge: 'badge-warning',
+          detail: `${u.pattern || 'browser[expr]'} — ${u.description || 'Cannot resolve statically.'}`,
+        })),
+      ];
+      if (diags.length > 0) {
+        diagSection.style.display = 'block';
+        diagBody.innerHTML = diags.map(d => `
+          <tr>
+            <td><code>${escapeHtml(d.loc)}</code></td>
+            <td><span class="badge ${d.badge}">${escapeHtml(d.type)}</span></td>
+            <td>${escapeHtml(d.detail)}</td>
+          </tr>
+        `).join('');
+      } else {
+        diagSection.style.display = 'none';
+        diagBody.innerHTML = '';
+      }
+    }
+
+    // Analysis Footer
+    const footer = document.getElementById('analysisFooter');
+    if (footer) {
+      footer.style.display = 'flex';
+      const filesCount = report.filesScanned !== undefined ? report.filesScanned : (report.detectedApis.length > 0 ? '1+' : '0');
+      const entryCount = (report.entryPoints || []).length;
+      const errCount = (report.parseErrors || []).length;
+      const msText = report.analysisMs !== undefined ? `${report.analysisMs} ms` : 'instant';
+      footer.innerHTML = `
+        <span>Files: ${filesCount} | Entry points: ${entryCount} | Parse errors: ${errCount}</span>
+        <span>Analysis time: ${escapeHtml(msText)}</span>
+      `;
+    }
+  }
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function getActiveReport() {
+    if (currentTab === 'folder') return folderReport;
+    if (currentTab === 'custom') return customReport;
+    return presetReport;
+  }
+
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  document.getElementById('btnExportJson')?.addEventListener('click', () => {
+    const report = getActiveReport();
+    if (!report) return;
+    downloadBlob(JSON.stringify(report, null, 2), 'permaudit-report.json', 'application/json');
+  });
+
+  document.getElementById('btnExportHtml')?.addEventListener('click', () => {
+    const report = getActiveReport();
+    if (!report) return;
+    const findingsRows = (report.findings || []).map(f =>
+      `<tr><td>${escapeHtml(f.permission || '—')}</td><td>${escapeHtml(f.label)}</td><td>${escapeHtml(f.confidence)}</td><td>${escapeHtml(f.description || '')}</td></tr>`
+    ).join('');
+    const evidenceRows = (report.detectedApis || []).map(a =>
+      `<tr><td>${escapeHtml(a.file)}:${a.line}:${a.column}</td><td><code>${escapeHtml(a.apiPath)}</code></td><td>${escapeHtml(a.requiredPermission || 'none')}</td><td>${escapeHtml(a.detectionMethod)}</td></tr>`
+    ).join('');
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>PermAudit Report</title><style>body{font-family:system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#0f172a;background:#f8fafc}h1{margin-bottom:4px}table{width:100%;border-collapse:collapse;margin:16px 0;background:#fff}th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;font-size:13px}th{background:#f1f5f9}</style></head><body><h1>PermAudit Security Report</h1><p>Generated offline by PermAudit</p><h2>Findings (${(report.findings || []).length})</h2><table><thead><tr><th>Permission</th><th>Label</th><th>Confidence</th><th>Details</th></tr></thead><tbody>${findingsRows || '<tr><td colspan="4">No findings</td></tr>'}</tbody></table><h2>API Evidence (${(report.detectedApis || []).length})</h2><table><thead><tr><th>Location</th><th>API Path</th><th>Required Permission</th><th>Method</th></tr></thead><tbody>${evidenceRows || '<tr><td colspan="4">No APIs detected</td></tr>'}</tbody></table></body></html>`;
+    downloadBlob(html, 'permaudit-report.html', 'text/html');
+  });
+
+  function runFullTabLaunchAnimation() {
+    const overlay = document.getElementById('launchOverlay');
+    const typedEl = document.getElementById('launchTypedText');
+    const subEl = document.getElementById('launchSub');
+    const topNav = document.querySelector('.top-nav-shell');
+    const appShell = document.querySelector('.app-shell');
+    if (!overlay || !typedEl) return;
+
+    let finished = false;
+    const timers = [];
+    const word = 'PermAudit';
+
+    function revealExtension() {
+      document.body.classList.remove('is-launching');
+      if (topNav) topNav.classList.add('liquid-glass-enter');
+      if (appShell) appShell.classList.add('liquid-glass-enter');
+      const activeBtn = currentTab === 'folder' ? tabBtnFolder : currentTab === 'custom' ? tabBtnCustom : tabBtnPresets;
+      requestAnimationFrame(() => positionTabSlider(activeBtn));
+    }
+
+    function finishLaunch() {
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout);
+      overlay.classList.remove('is-active', 'is-zooming', 'is-fading');
+      overlay.style.display = 'none';
+      revealExtension();
+    }
+
+    document.body.classList.add('is-launching');
+    overlay.style.display = 'flex';
+    overlay.classList.add('is-active');
+    typedEl.textContent = '';
+
+    overlay.addEventListener('click', finishLaunch, { once: true });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') finishLaunch();
+    }, { once: true });
+
+    // Stage 1: Typing "PermAudit" character by character (~990ms)
+    for (let i = 1; i <= word.length; i++) {
+      timers.push(setTimeout(() => {
+        typedEl.textContent = word.slice(0, i);
+        if (i === 4 && subEl) subEl.classList.add('is-visible');
+      }, i * 105));
+    }
+
+    // Stage 2: Zoom in middle (~450ms)
+    const zoomStartMs = word.length * 105 + 320;
+    timers.push(setTimeout(() => {
+      overlay.classList.add('is-zooming');
+    }, zoomStartMs));
+
+    timers.push(setTimeout(() => {
+      overlay.classList.add('is-fading');
+      revealExtension();
+    }, zoomStartMs + 220));
+
+    // Stage 3: Overlay gone, liquid-glass extension settles & stops
+    timers.push(setTimeout(finishLaunch, zoomStartMs + 640));
+  }
+
+  // Check URL params to restore tab if opened in a tab
+  const urlParams = new URLSearchParams(window.location.search);
+  const requestedTab = urlParams.get('tab');
+  const shouldLaunchAnim = urlParams.get('launch') === '1' || window.innerWidth >= 672;
+
+  if (requestedTab === 'folder') {
+    setActiveTab(tabBtnFolder, paneFolder, 'folder');
+  } else if (requestedTab === 'custom') {
+    setActiveTab(tabBtnCustom, paneCustom, 'custom');
+  } else {
+    positionTabSlider(tabBtnPresets);
+    // Pre-select exfiltration preset on load for presets tab
+    const firstPresetBtn = presetsContainer.querySelector('.preset-btn');
+    if (firstPresetBtn) {
+      firstPresetBtn.click();
+    }
+  }
+
+  if (shouldLaunchAnim) {
+    runFullTabLaunchAnimation();
+  }
+
+  window.addEventListener('resize', () => {
+    const activeBtn = currentTab === 'folder' ? tabBtnFolder : currentTab === 'custom' ? tabBtnCustom : tabBtnPresets;
+    positionTabSlider(activeBtn);
+  });
+});

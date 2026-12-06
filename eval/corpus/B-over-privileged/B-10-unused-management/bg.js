@@ -1,0 +1,1 @@
+browser.search.query({ text: 'test' });

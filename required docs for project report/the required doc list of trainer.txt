@@ -1,0 +1,50 @@
+- Discovery brief
+- Ranked assumption list
+- Go/no-go decision
+- Requirements document
+- Success metrics table
+- Non-goals list
+- PRD
+- Prototype findings note
+- User flows and wireframes
+- Design system / style guide
+- Key screen copy
+- Architecture diagram
+- ADRs
+- NFR table
+- Threat model
+- Schema (ERD, DDL)
+- Index list
+- Migration plan
+- OpenAPI spec
+- Error catalogue
+- Auth and permissions matrix
+- TECH_BIBLE.md
+- Test strategy
+- Traceability matrix
+- Severity definitions
+- Release criteria
+- Backlog with tickets
+- Sprint plan and milestones
+- Risk register
+- Environment and access docs
+- Sprint demo and retro notes
+- Test report
+- Triaged bug list
+- Performance and security test results
+- UAT plan
+- UAT report
+- Feedback log
+- Known-issues list
+- Sign-off record
+- Release checklist
+- Rollback plan
+- Runbooks
+- Dashboards and alerts config
+- Post-launch review (30 and 90 day)
+- SLO dashboard
+- Maintenance calendar
+- Next-cycle backlog and roadmap
+- Postmortems
+- Debugging notes
+- CHANGELOG-docs.md

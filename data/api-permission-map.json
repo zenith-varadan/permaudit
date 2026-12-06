@@ -1,0 +1,120 @@
+{
+  "_comment": "PermAudit prototype permission map v0.1. Deliberately small and documented.",
+  "_limitation": "This map covers only a curated subset of the Firefox WebExtension API. Unknown paths are reported as unmapped, not silently ignored. Do not interpret this map as complete coverage.",
+  "rules": [
+    {
+      "pattern": "browser.history",
+      "requiredPermission": "history",
+      "rule": "Any access to browser.history.* requires the 'history' permission.",
+      "limitation": "Covers browser.history namespace only. Does not cover chrome.history aliases unless detected via alias resolution."
+    },
+    {
+      "pattern": "chrome.history",
+      "requiredPermission": "history",
+      "rule": "chrome.history.* is the Chrome-compatible alias for browser.history.*",
+      "limitation": "Same limitation as browser.history."
+    },
+    {
+      "pattern": "browser.cookies",
+      "requiredPermission": "cookies",
+      "rule": "Any access to browser.cookies.* requires the 'cookies' permission.",
+      "limitation": "Does not cover host permission requirements for cross-origin cookie access."
+    },
+    {
+      "pattern": "chrome.cookies",
+      "requiredPermission": "cookies",
+      "rule": "chrome.cookies.* is the Chrome-compatible alias for browser.cookies.*",
+      "limitation": "Same limitation as browser.cookies."
+    },
+    {
+      "pattern": "browser.bookmarks",
+      "requiredPermission": "bookmarks",
+      "rule": "Any access to browser.bookmarks.* requires the 'bookmarks' permission.",
+      "limitation": "Covers the bookmarks namespace only."
+    },
+    {
+      "pattern": "chrome.bookmarks",
+      "requiredPermission": "bookmarks",
+      "rule": "chrome.bookmarks.* is the Chrome-compatible alias for browser.bookmarks.*",
+      "limitation": "Same limitation as browser.bookmarks."
+    },
+    {
+      "pattern": "browser.storage",
+      "requiredPermission": null,
+      "rule": "browser.storage.* usage is recorded. The 'storage' permission is required by Firefox but is not mapped to a required-API-permission in this prototype's rule model because it is commonly omitted from manifest_version 3 permission arrays in some contexts. Usage is always recorded.",
+      "limitation": "This prototype records storage usage but does not assert a permission finding. A production tool must verify the manifest_version and context."
+    },
+    {
+      "pattern": "chrome.storage",
+      "requiredPermission": null,
+      "rule": "Same as browser.storage rule.",
+      "limitation": "Same limitation as browser.storage."
+    },
+    {
+      "pattern": "browser.tabs",
+      "requiredPermission": null,
+      "rule": "browser.tabs.* usage is recorded. Not every tabs API method requires the 'tabs' permission (e.g., browser.tabs.create does not; browser.tabs.query with url does). This prototype does not distinguish individual method requirements and does not assert a permission finding for the tabs namespace.",
+      "limitation": "Method-level tabs permission rules are not implemented in this prototype. Usage is recorded as unmapped for permission purposes."
+    },
+    {
+      "pattern": "chrome.tabs",
+      "requiredPermission": null,
+      "rule": "Same as browser.tabs rule.",
+      "limitation": "Same limitation as browser.tabs."
+    },
+    {
+      "pattern": "browser.runtime",
+      "requiredPermission": null,
+      "rule": "browser.runtime.* provides core extension messaging and lifecycle hooks. It is built-in and requires no special manifest permission.",
+      "limitation": "Core WebExtension API; usage is recorded with no permission assertion."
+    },
+    {
+      "pattern": "chrome.runtime",
+      "requiredPermission": null,
+      "rule": "chrome.runtime.* is the Chrome-compatible alias for browser.runtime.*",
+      "limitation": "Same limitation as browser.runtime."
+    },
+    { "pattern": "browser.browsingData", "requiredPermission": "browsingData", "rule": "Requires browsingData permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.browsingData", "requiredPermission": "browsingData", "rule": "Requires browsingData permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.declarativeNetRequest", "requiredPermission": "declarativeNetRequest", "rule": "Requires declarativeNetRequest permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.declarativeNetRequest", "requiredPermission": "declarativeNetRequest", "rule": "Requires declarativeNetRequest permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.downloads", "requiredPermission": "downloads", "rule": "Requires downloads permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.downloads", "requiredPermission": "downloads", "rule": "Requires downloads permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.identity", "requiredPermission": "identity", "rule": "Requires identity permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.identity", "requiredPermission": "identity", "rule": "Requires identity permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.idle", "requiredPermission": "idle", "rule": "Requires idle permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.idle", "requiredPermission": "idle", "rule": "Requires idle permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.management", "requiredPermission": "management", "rule": "Requires management permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.management", "requiredPermission": "management", "rule": "Requires management permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.menus", "requiredPermission": "menus", "rule": "Requires menus permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.menus", "requiredPermission": "menus", "rule": "Requires menus permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.contextMenus", "requiredPermission": "contextMenus", "rule": "Requires contextMenus permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.contextMenus", "requiredPermission": "contextMenus", "rule": "Requires contextMenus permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.privacy", "requiredPermission": "privacy", "rule": "Requires privacy permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.privacy", "requiredPermission": "privacy", "rule": "Requires privacy permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.proxy", "requiredPermission": "proxy", "rule": "Requires proxy permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.proxy", "requiredPermission": "proxy", "rule": "Requires proxy permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.scripting", "requiredPermission": "scripting", "rule": "Requires scripting permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.scripting", "requiredPermission": "scripting", "rule": "Requires scripting permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.search", "requiredPermission": "search", "rule": "Requires search permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.search", "requiredPermission": "search", "rule": "Requires search permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.sessions", "requiredPermission": "sessions", "rule": "Requires sessions permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.sessions", "requiredPermission": "sessions", "rule": "Requires sessions permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.topSites", "requiredPermission": "topSites", "rule": "Requires topSites permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.topSites", "requiredPermission": "topSites", "rule": "Requires topSites permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.webNavigation", "requiredPermission": "webNavigation", "rule": "Requires webNavigation permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.webNavigation", "requiredPermission": "webNavigation", "rule": "Requires webNavigation permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.webRequest", "requiredPermission": "webRequest", "rule": "Requires webRequest permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "chrome.webRequest", "requiredPermission": "webRequest", "rule": "Requires webRequest permission.", "limitation": "Namespace-level mapping." },
+    { "pattern": "browser.i18n", "requiredPermission": null, "rule": "Built-in i18n API requires no permission.", "limitation": "Core API." },
+    { "pattern": "chrome.i18n", "requiredPermission": null, "rule": "Built-in i18n API requires no permission.", "limitation": "Core API." },
+    { "pattern": "browser.action", "requiredPermission": null, "rule": "Built-in action API requires no permission.", "limitation": "Core API." },
+    { "pattern": "chrome.action", "requiredPermission": null, "rule": "Built-in action API requires no permission.", "limitation": "Core API." },
+    { "pattern": "browser.windows", "requiredPermission": null, "rule": "Windows API requires no permission unless reading tab URLs.", "limitation": "Core API." },
+    { "pattern": "chrome.windows", "requiredPermission": null, "rule": "Windows API requires no permission unless reading tab URLs.", "limitation": "Core API." },
+    { "pattern": "browser.commands", "requiredPermission": null, "rule": "Commands API requires no permission.", "limitation": "Core API." },
+    { "pattern": "chrome.commands", "requiredPermission": null, "rule": "Commands API requires no permission.", "limitation": "Core API." },
+    { "pattern": "browser.permissions", "requiredPermission": null, "rule": "Permissions API requires no permission.", "limitation": "Core API." },
+    { "pattern": "chrome.permissions", "requiredPermission": null, "rule": "Permissions API requires no permission.", "limitation": "Core API." }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-05",
+  "description": "Object destructuring — const { history } = browser; history.search(...)",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}

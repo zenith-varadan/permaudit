@@ -1,0 +1,10 @@
+{
+  "usedPermissions": [
+    "tabs",
+    "webRequest",
+    "webRequestBlocking"
+  ],
+  "unusedPermissions": [],
+  "undeclaredPermissions": [],
+  "expectedBroadHostNarrowing": {}
+}

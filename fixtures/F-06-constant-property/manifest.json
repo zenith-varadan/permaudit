@@ -1,0 +1,6 @@
+{
+  "fixtureId": "F-06",
+  "description": "Constant computed property — browser[\"history\"].search(...)",
+  "permissions": ["history"],
+  "files": ["content.js"]
+}
