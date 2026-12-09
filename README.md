@@ -99,6 +99,5 @@ Benchmarked across 36 synthetic extensions (10 well-scoped, 12 over-privileged, 
 ├── fixtures/                  # 11 controlled baseline fixtures (F-01 to F-11)
 ├── eval/                      # 36-fixture corpus, runner, and metrics reports
 ├── test/                      # 64 unit/integration tests + Playwright UI suite
-├── scripts/package.mjs        # Builds & self-verifies .zip and .xpi packages
-└── docs/ & TECH_BIBLE.md      # Architecture, schema, test plan, and reports
+└── scripts/package.mjs        # Builds & self-verifies .zip and .xpi packages
 ```

@@ -8,6 +8,15 @@ dist/
 main project prototype - Copy/
 old code/
 
+# Internal project reports & docs (kept locally only)
+docs/
+required docs for project report/
+LEAN_PROTOTYPE_SPEC.md
+PermAudit PRD.md
+PermAudit_Prototype_PRD_v0.2.md
+Project_Playbook.pptx
+TECH_BIBLE.md
+
 # Test output & screenshots
 screenshot*.png
 audit-report.html
