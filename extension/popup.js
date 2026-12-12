@@ -755,27 +755,27 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.key === 'Escape') finishLaunch();
     }, { once: true });
 
-    // Stage 1: Typing "PermAudit" character by character (~990ms)
+    // Stage 1: Initial cursor beat (260ms) + clear typing of "PermAudit" (120ms/char)
+    const startDelay = 260;
+    const charDelay = 120;
     for (let i = 1; i <= word.length; i++) {
       timers.push(setTimeout(() => {
         typedEl.textContent = word.slice(0, i);
         if (i === 4 && subEl) subEl.classList.add('is-visible');
-      }, i * 105));
+      }, startDelay + i * charDelay));
     }
 
-    // Stage 2: Zoom in middle (~450ms)
-    const zoomStartMs = word.length * 105 + 320;
+    // Stage 2: Hold full title for 520ms, then zoom in middle (650ms)
+    const zoomStartMs = startDelay + word.length * charDelay + 520;
     timers.push(setTimeout(() => {
       overlay.classList.add('is-zooming');
+      overlay.classList.add('is-fading');
     }, zoomStartMs));
 
+    // Stage 3: After zoom completes, hide overlay and run liquid-glass move & stop (900ms)
     timers.push(setTimeout(() => {
-      overlay.classList.add('is-fading');
-      revealExtension();
-    }, zoomStartMs + 220));
-
-    // Stage 3: Overlay gone, liquid-glass extension settles & stops
-    timers.push(setTimeout(finishLaunch, zoomStartMs + 640));
+      finishLaunch();
+    }, zoomStartMs + 660));
   }
 
   // Check URL params to restore tab if opened in a tab

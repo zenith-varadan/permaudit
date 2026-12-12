@@ -132,12 +132,12 @@ async function run() {
   // Test Full Tab Launch Animation (?launch=1)
   console.log('Testing Full Tab Launch Animation...');
   await page.goto(`${popupUrl}?launch=1`);
-  await page.waitForTimeout(1050);
+  await page.waitForTimeout(1500);
   const typedText = await page.textContent('#launchTypedText');
   console.log(`Launch typed text mid-animation: ${typedText}`);
   const screenshotLaunch = path.resolve(__dirname, '../screenshot-launch.png');
   await page.screenshot({ path: screenshotLaunch, fullPage: false });
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1400);
   const overlayHidden = await page.evaluate(() => getComputedStyle(document.getElementById('launchOverlay')).display === 'none');
   if (!overlayHidden) {
     throw new Error('Expected launch overlay to settle and hide after launch animation');
