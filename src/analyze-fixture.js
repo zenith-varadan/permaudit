@@ -1,15 +1,12 @@
 /**
  * analyze-fixture.js
- * Orchestrates the full analysis pipeline for a single fixture directory.
- *
- * Pipeline:
- *   1. Load manifest.json → declaredPermissions, files list
- *   2. For each file: parse-source → AST or parse-error
- *   3. For each parsed AST: resolve-limited-aliases → aliasMap, destructuredMap
- *   4. For each parsed AST: extract-api-usage → detectedApis, unresolvedAccesses
- *   5. Aggregate across all files
- *   6. classify-findings → findings
- *   7. build-report → JSON report object
+ * Orchestrates the full PermAudit v1.1.0 static-analysis pipeline:
+ *   1. Load manifest.json → declaredPermissions, hostPermissions, files list
+ *   2. Fast-filter unmistakable large third-party vendor bundles (>100 KB)
+ *   3. Pass 1: parse JS ASTs, extract intra-file aliases, API calls, sinks, host URLs, toxic injection sinks
+ *   4. Pass 2: cross-file ES/CommonJS export/import resolution + cross-file exfiltration flow detection
+ *   5. Scan HTML entry points for remote/inline injection risks
+ *   6. Classify permissions, upgrade host attack surface findings, compute 0-100 Security Profile & Risk Score
  */
 
 import { readFileSync, readdirSync, statSync } from 'fs';
@@ -18,9 +15,22 @@ import { parseSource } from './parse-source.js';
 import { resolveAliases } from './resolve-limited-aliases.js';
 import { extractApiUsage } from './extract-api-usage.js';
 import { extractNetworkSinks, correlateExfiltration } from './detect-exfiltration.js';
-import { splitManifestPermissions, extractHostEvidence, analyzeHostPermissions } from './host-analyzer.js';
+import { extractInjectionRisks, extractHtmlInjectionRisks } from './detect-injection.js';
+import {
+  classifyVendorBundle,
+  buildModuleExportIndex,
+  resolveCrossFileBindings,
+  detectCrossFileExfiltration,
+} from './cross-file.js';
+import {
+  splitManifestPermissions,
+  extractHostEvidence,
+  analyzeHostPermissions,
+  analyzeManifestAttackSurface,
+} from './host-analyzer.js';
 import { discoverEntrypoints, normalizeExtPath } from './entrypoints.js';
 import { classifyFindings } from './classify-findings.js';
+import { computeSecurityProfile } from './risk-scorer.js';
 import { buildReport } from './report-json.js';
 
 function collectExtensionFiles(rootDir, currentDir = rootDir, acc = []) {
@@ -39,7 +49,7 @@ function collectExtensionFiles(rootDir, currentDir = rootDir, acc = []) {
 
 /**
  * @param {string} fixtureDir  Absolute path to the fixture directory.
- * @returns {object}  The analysis report object.
+ * @returns {object}  The deterministic analysis report object.
  */
 export function analyzeFixture(fixtureDir) {
   const fixtureAbsDir = resolve(fixtureDir);
@@ -57,6 +67,7 @@ export function analyzeFixture(fixtureDir) {
   const { apiPermissions: declaredPermissions, hostPermissions } = splitManifestPermissions(manifest);
 
   let sourceFiles = manifest.files;
+  let htmlFiles = [];
   let entryPoints = [];
   let unreferencedFiles = [];
   let reachableSet = null;
@@ -76,22 +87,28 @@ export function analyzeFixture(fixtureDir) {
     unreferencedFiles = discovery.unreferencedFiles;
     reachableSet = discovery.reachableFiles;
     sourceFiles = allRelFiles.filter(f => /\.(js|mjs)$/i.test(f));
+    htmlFiles = allRelFiles.filter(f => /\.(html|htm)$/i.test(f));
   }
 
-  // Steps 2-4: Process each source file
-  const allDetectedApis = [];
-  const allUnresolvedAccesses = [];
   const allParseErrors = [];
-  const allExfiltrationRisks = [];
+  const skippedVendorFiles = [];
+  const allInjectionRisks = [];
   const allHostUrls = [];
   let hasDynamicUrls = false;
-  const mergedContextHints = {
-    tabsSensitiveRead: false,
-    webRequestBlocking: false,
-    clipboardRead: false,
-    clipboardWrite: false,
-    geolocation: false,
-  };
+
+  // Scan HTML files for remote/inline injection vectors
+  for (const htmlRel of htmlFiles) {
+    try {
+      const htmlSrc = readFileSync(join(fixtureAbsDir, htmlRel), 'utf8');
+      allInjectionRisks.push(...extractHtmlInjectionRisks(htmlSrc, htmlRel));
+    } catch {
+      // Ignore unreadable HTML
+    }
+  }
+
+  // Pass 1: Parse JS files, fast-skip known large vendor bundles, collect intra-file records
+  const parsedRecords = [];
+  const knownFileSet = new Set(sourceFiles.map(normalizeExtPath));
 
   for (const relPath of sourceFiles) {
     const absPath = join(fixtureAbsDir, relPath);
@@ -108,57 +125,125 @@ export function analyzeFixture(fixtureDir) {
       continue;
     }
 
-    const { ast, error } = parseSource(source, relPath);
-
-    if (error) {
-      allParseErrors.push(error);
-      continue; // Do not analyze a file that failed to parse
+    const vendorCheck = classifyVendorBundle(relPath, source);
+    if (vendorCheck.skip) {
+      skippedVendorFiles.push({
+        file: relPath,
+        bytes: vendorCheck.bytes,
+        reason: vendorCheck.reason,
+      });
+      continue;
     }
 
-    // Step 3: Alias & constant resolution pre-pass
-    const { aliasMap, destructuredMap, constStringMap } = resolveAliases(ast);
+    const { ast, error } = parseSource(source, relPath);
+    if (error) {
+      allParseErrors.push(error);
+      continue;
+    }
 
-    // Step 4: Extract API usage & contextual hints
-    const { detectedApis, unresolvedAccesses, contextHints } = extractApiUsage(
+    const { aliasMap, destructuredMap, constStringMap } = resolveAliases(ast);
+    const usage = extractApiUsage(ast, relPath, aliasMap, destructuredMap, constStringMap);
+    const sinks = extractNetworkSinks(ast, relPath);
+    const injectionRisks = extractInjectionRisks(ast, relPath);
+    const hostEv = extractHostEvidence(ast, relPath, constStringMap);
+
+    allInjectionRisks.push(...injectionRisks);
+    allHostUrls.push(...hostEv.urls);
+    if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
+
+    parsedRecords.push({
+      file: normalizeExtPath(relPath),
+      displayFile: relPath,
       ast,
-      relPath,
       aliasMap,
       destructuredMap,
-      constStringMap
-    );
+      constStringMap,
+      sinks,
+      usage,
+    });
+  }
 
-    const isUnreferenced = reachableSet && !reachableSet.has(normalizeExtPath(relPath));
-    for (const api of detectedApis) {
+  // Pass 2: Cross-file export index & import resolution
+  const exportIndex = buildModuleExportIndex(
+    parsedRecords.map(r => ({
+      file: r.file,
+      ast: r.ast,
+      aliasMap: r.aliasMap,
+      destructuredMap: r.destructuredMap,
+      detectedApis: r.usage.detectedApis,
+      sinks: r.sinks,
+    }))
+  );
+
+  const allDetectedApis = [];
+  const allUnresolvedAccesses = [];
+  const allExfiltrationRisks = [];
+  const mergedContextHints = {
+    tabsSensitiveRead: false,
+    webRequestBlocking: false,
+    clipboardRead: false,
+    clipboardWrite: false,
+    geolocation: false,
+  };
+  const crossFileSummaries = [];
+
+  for (const rec of parsedRecords) {
+    const cross = resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet);
+    let finalUsage = rec.usage;
+
+    if (cross.importedAliases.size > 0 || cross.importedDestructured.size > 0) {
+      const intraKeys = new Set(
+        rec.usage.detectedApis.map(a => `${a.line}:${a.column}:${a.apiPath}`)
+      );
+      const mergedAlias = new Map([...cross.importedAliases, ...rec.aliasMap]);
+      const mergedDestructured = new Map([...cross.importedDestructured, ...rec.destructuredMap]);
+      finalUsage = extractApiUsage(rec.ast, rec.displayFile, mergedAlias, mergedDestructured, rec.constStringMap);
+
+      for (const api of finalUsage.detectedApis) {
+        const key = `${api.line}:${api.column}:${api.apiPath}`;
+        if (!intraKeys.has(key)) {
+          api.detectionMethod = 'cross-file-alias';
+        }
+      }
+    }
+
+    const isUnreferenced = reachableSet && !reachableSet.has(rec.file);
+    for (const api of finalUsage.detectedApis) {
       if (isUnreferenced && api.confidence === 'high') {
         api.confidence = 'medium';
       }
     }
 
-    if (contextHints) {
+    if (finalUsage.contextHints) {
       for (const key of Object.keys(mergedContextHints)) {
-        if (contextHints[key]) mergedContextHints[key] = true;
+        if (finalUsage.contextHints[key]) mergedContextHints[key] = true;
       }
     }
 
-    // Step 4b: Extract network sinks & detect potential exfiltration risks
-    const sinks = extractNetworkSinks(ast, relPath);
     const fileRisks = correlateExfiltration({
-      filename: relPath,
-      detectedApis,
-      sinks,
+      filename: rec.displayFile,
+      detectedApis: finalUsage.detectedApis,
+      sinks: rec.sinks,
     });
 
-    // Step 4c: Extract host URL evidence
-    const hostEv = extractHostEvidence(ast, relPath, constStringMap);
-    allHostUrls.push(...hostEv.urls);
-    if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
-
-    allDetectedApis.push(...detectedApis);
-    allUnresolvedAccesses.push(...unresolvedAccesses);
+    allDetectedApis.push(...finalUsage.detectedApis);
+    allUnresolvedAccesses.push(...finalUsage.unresolvedAccesses);
     allExfiltrationRisks.push(...fileRisks);
+
+    crossFileSummaries.push({
+      file: rec.file,
+      detectedApis: finalUsage.detectedApis,
+      sinks: rec.sinks,
+      importedSensitiveHelpers: cross.importedSensitiveHelpers,
+      importedSinkHelpers: cross.importedSinkHelpers,
+    });
   }
 
-  // Step 5: Classify findings & analyze host permissions
+  // Correlate cross-file exfiltration paths
+  const crossFileRisks = detectCrossFileExfiltration(crossFileSummaries);
+  allExfiltrationRisks.push(...crossFileRisks);
+
+  // Step 5: Classify findings & analyze host permissions + manifest attack surface
   const { findings, enrichedApis } = classifyFindings(
     declaredPermissions,
     allDetectedApis,
@@ -167,18 +252,28 @@ export function analyzeFixture(fixtureDir) {
     mergedContextHints
   );
 
-  const { findings: hostFindings, observedOrigins } = analyzeHostPermissions(hostPermissions, {
+  const { findings: hostScopeFindings, observedOrigins } = analyzeHostPermissions(hostPermissions, {
     urls: allHostUrls,
     hasDynamicUrls,
   });
+  const manifestSurfaceFindings = analyzeManifestAttackSurface(manifest, hostPermissions);
+  const hostFindings = [...hostScopeFindings, ...manifestSurfaceFindings];
 
-  // Step 6: Determine analysis completeness
+  // Step 6: Compute 0-100 Security Profile & Risk Score
+  const securityProfile = computeSecurityProfile({
+    declaredPermissions,
+    hostPermissions,
+    findings,
+    hostFindings,
+    exfiltrationRisks: allExfiltrationRisks,
+    injectionRisks: allInjectionRisks,
+    parseErrors: allParseErrors,
+    unresolvedAccesses: allUnresolvedAccesses,
+  });
+
   const analysisCompleteness = allParseErrors.length === 0;
-
-  // Step 7: Collect fixture-specific limitations from manifest (optional)
   const limitations = manifest.knownLimitations || [];
 
-  // Step 8: Build report
   return buildReport({
     fixtureId,
     declaredPermissions,
@@ -187,9 +282,12 @@ export function analyzeFixture(fixtureDir) {
     observedOrigins,
     entryPoints,
     unreferencedFiles,
+    skippedVendorFiles,
     enrichedApis,
     findings,
     exfiltrationRisks: allExfiltrationRisks,
+    injectionRisks: allInjectionRisks,
+    securityProfile,
     parseErrors: allParseErrors,
     unresolvedAccesses: allUnresolvedAccesses,
     analysisCompleteness,

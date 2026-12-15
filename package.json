@@ -1,6 +1,6 @@
 {
   "name": "permaudit-prototype",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "PermAudit static-analysis prototype — validates AST-based WebExtension permission auditing",
   "type": "module",
   "engines": {

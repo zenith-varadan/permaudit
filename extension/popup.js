@@ -478,14 +478,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const hostFindings = report.hostFindings || [];
     const observed = report.observedOrigins || [];
 
-    if (hostPerms.length === 0 && observed.length === 0) {
+    if (hostPerms.length === 0 && observed.length === 0 && hostFindings.length === 0) {
       hostBody.innerHTML = `<tr><td colspan="3" style="color: var(--text-muted); text-align: center;">No host permissions or external URLs detected.</td></tr>`;
       return;
     }
 
     const rows = [];
     for (const host of hostPerms) {
-      const finding = hostFindings.find(f => f.declared === host);
+      const finding = hostFindings.find(f => f.declared === host && (f.type === 'broad-host' || f.type === 'wildcard-domain'));
       if (finding && finding.canNarrow) {
         rows.push(`
           <tr>
@@ -513,6 +513,16 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    for (const sf of hostFindings.filter(f => f.type !== 'broad-host' && f.type !== 'wildcard-domain')) {
+      rows.push(`
+        <tr>
+          <td><code>${escapeHtml(sf.declared)}</code></td>
+          <td><span class="badge badge-warning">${escapeHtml(sf.type.replace('broad-', ''))}</span></td>
+          <td>${escapeHtml(sf.description)}</td>
+        </tr>
+      `);
+    }
+
     if (hostPerms.length === 0 && observed.length > 0) {
       rows.push(`
         <tr>
@@ -526,6 +536,57 @@ document.addEventListener('DOMContentLoaded', () => {
     hostBody.innerHTML = rows.join('');
   }
 
+  function renderSecurityProfile(report) {
+    const card = document.getElementById('securityProfileCard');
+    const ring = document.getElementById('riskScoreRing');
+    const numEl = document.getElementById('riskScoreNum');
+    const gradeEl = document.getElementById('riskGradeBadge');
+    const summaryEl = document.getElementById('riskProfileSummary');
+    const catGrid = document.getElementById('riskCatGrid');
+    const p = report.securityProfile;
+    if (!card || !p) {
+      if (card) card.style.display = 'none';
+      return;
+    }
+
+    card.style.display = 'grid';
+    const score = p.score ?? 0;
+    const accent = score >= 75 ? 'var(--danger)' : score >= 25 ? 'var(--warning)' : 'var(--success)';
+    if (ring) ring.style.borderColor = accent;
+    if (numEl) {
+      numEl.textContent = String(score);
+      numEl.style.color = accent;
+    }
+    if (gradeEl) {
+      gradeEl.textContent = p.riskLabel;
+      gradeEl.className = `badge ${score >= 75 ? 'badge-danger' : score >= 25 ? 'badge-warning' : 'badge-success'}`;
+    }
+    if (summaryEl) summaryEl.textContent = p.summary || '';
+
+    if (catGrid && p.categories) {
+      const items = [
+        { label: 'Permissions', d: p.categories.permissions },
+        { label: 'Host Scope', d: p.categories.hostAccess },
+        { label: 'Data Leak', d: p.categories.exfiltration },
+        { label: 'Injection', d: p.categories.injection },
+      ];
+      catGrid.innerHTML = items.map(it => {
+        const pct = it.d?.score ?? 0;
+        const barColor = pct >= 70 ? 'var(--danger)' : pct >= 25 ? 'var(--warning)' : 'var(--success)';
+        return `
+          <div>
+            <div class="risk-cat-label">
+              <span>${escapeHtml(it.label)}</span>
+              <span>${it.d?.points ?? 0}/${it.d?.maxPoints ?? 25}</span>
+            </div>
+            <div class="risk-bar-track">
+              <div class="risk-bar-fill" style="width:${pct}%;background:${barColor};"></div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+  }
+
   function renderResults(report) {
     resultsArea.style.display = 'block';
     activeFindingFilter = 'all';
@@ -536,6 +597,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const hasExfil = (report.exfiltrationRisks?.length || 0) > 0;
+    const injectionRisks = report.injectionRisks || [];
+    const hasCritInj = injectionRisks.some(r => r.severity === 'critical');
+    const hasInj = injectionRisks.length > 0;
     const hasUnused = report.findings.some(f => f.label === 'potentially-unused');
     const hasUndeclared = report.findings.some(f => f.label === 'detected-usage-not-declared');
     const hasUnresolved = (report.unresolvedAccesses?.length || 0) > 0;
@@ -548,11 +612,21 @@ document.addEventListener('DOMContentLoaded', () => {
       statusText.textContent = 'Critical: Potential Data Exfiltration Detected';
       statusTag.className = 'badge badge-danger';
       statusTag.textContent = 'Critical';
+    } else if (hasCritInj) {
+      statusBanner.classList.add('status-danger');
+      statusText.textContent = 'Critical: Toxic Code Injection Risk Detected';
+      statusTag.className = 'badge badge-danger';
+      statusTag.textContent = 'Critical';
     } else if (hasUndeclared) {
       statusBanner.classList.add('status-danger');
       statusText.textContent = 'Warning: Undeclared Permission Usage';
       statusTag.className = 'badge badge-danger';
       statusTag.textContent = 'Undeclared';
+    } else if (hasInj) {
+      statusBanner.classList.add('status-warning');
+      statusText.textContent = 'Warning: DOM / Script Injection Sinks Detected';
+      statusTag.className = 'badge badge-warning';
+      statusTag.textContent = 'Injection';
     } else if (hasUnused) {
       statusBanner.classList.add('status-warning');
       statusText.textContent = 'Notice: Declared Permissions Unused';
@@ -570,6 +644,8 @@ document.addEventListener('DOMContentLoaded', () => {
       statusTag.textContent = 'Verified';
     }
 
+    renderSecurityProfile(report);
+
     // Stats
     statApis.textContent = report.detectedApis.length;
     statFindings.textContent = report.findings.length;
@@ -582,11 +658,11 @@ document.addEventListener('DOMContentLoaded', () => {
         .map(
           r => `
         <div class="risk-alert-card">
-          <div class="risk-title">Potential Data Exfiltration Risk</div>
+          <div class="risk-title">${r.scope === 'cross-file' ? 'Cross-File Data Exfiltration Risk' : 'Potential Data Exfiltration Risk'}</div>
           <div class="risk-detail">${escapeHtml(r.description)}</div>
           <div class="risk-sub">
-            Sensitive Read: <code>${escapeHtml(r.sources.join(', '))}</code> (Line ${r.lines.source})<br>
-            Network Sink: <code>${escapeHtml(r.sinks.join(', '))}</code> (Line ${r.lines.sink})
+            Sensitive Read: <code>${escapeHtml((r.sources || []).join(', '))}</code> (${r.sourceFile ? escapeHtml(r.sourceFile) + ' ' : ''}Line ${r.lines?.source ?? 1})<br>
+            Network Sink: <code>${escapeHtml((r.sinks || []).join(', '))}</code> (${r.sinkFile ? escapeHtml(r.sinkFile) + ' ' : ''}Line ${r.lines?.sink ?? 1})
           </div>
         </div>
       `
@@ -594,6 +670,29 @@ document.addEventListener('DOMContentLoaded', () => {
         .join('');
     } else {
       exfilArea.innerHTML = '';
+    }
+
+    // Toxic Injection Card(s)
+    const injectionArea = document.getElementById('injectionArea');
+    if (injectionArea) {
+      if (hasInj) {
+        injectionArea.innerHTML = injectionRisks
+          .map(
+            inj => `
+          <div class="injection-alert-card ${inj.severity === 'critical' ? 'is-critical' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:12.5px;">Toxic Injection Risk: <code>${escapeHtml(inj.sink)}</code> (${escapeHtml(inj.file)} L${inj.line})</strong>
+              <span class="badge ${inj.severity === 'critical' || inj.severity === 'high' ? 'badge-danger' : 'badge-warning'}">${escapeHtml(inj.severity)}</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);">${escapeHtml(inj.description)}</div>
+            ${inj.remediation ? `<div style="font-size:11px;color:var(--text);margin-top:4px;">Fix: ${escapeHtml(inj.remediation)}</div>` : ''}
+          </div>
+        `
+          )
+          .join('');
+      } else {
+        injectionArea.innerHTML = '';
+      }
     }
 
     // Findings & Host Access
@@ -705,15 +804,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('btnExportHtml')?.addEventListener('click', () => {
     const report = getActiveReport();
-    if (!report) return;
-    const findingsRows = (report.findings || []).map(f =>
-      `<tr><td>${escapeHtml(f.permission || '—')}</td><td>${escapeHtml(f.label)}</td><td>${escapeHtml(f.confidence)}</td><td>${escapeHtml(f.description || '')}</td></tr>`
-    ).join('');
-    const evidenceRows = (report.detectedApis || []).map(a =>
-      `<tr><td>${escapeHtml(a.file)}:${a.line}:${a.column}</td><td><code>${escapeHtml(a.apiPath)}</code></td><td>${escapeHtml(a.requiredPermission || 'none')}</td><td>${escapeHtml(a.detectionMethod)}</td></tr>`
-    ).join('');
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>PermAudit Report</title><style>body{font-family:system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#0f172a;background:#f8fafc}h1{margin-bottom:4px}table{width:100%;border-collapse:collapse;margin:16px 0;background:#fff}th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;font-size:13px}th{background:#f1f5f9}</style></head><body><h1>PermAudit Security Report</h1><p>Generated offline by PermAudit</p><h2>Findings (${(report.findings || []).length})</h2><table><thead><tr><th>Permission</th><th>Label</th><th>Confidence</th><th>Details</th></tr></thead><tbody>${findingsRows || '<tr><td colspan="4">No findings</td></tr>'}</tbody></table><h2>API Evidence (${(report.detectedApis || []).length})</h2><table><thead><tr><th>Location</th><th>API Path</th><th>Required Permission</th><th>Method</th></tr></thead><tbody>${evidenceRows || '<tr><td colspan="4">No APIs detected</td></tr>'}</tbody></table></body></html>`;
+    if (!report || !window.PermAuditReports) return;
+    const html = window.PermAuditReports.generateHtml(report);
     downloadBlob(html, 'permaudit-report.html', 'text/html');
+  });
+
+  document.getElementById('btnExportPdf')?.addEventListener('click', () => {
+    const report = getActiveReport();
+    if (!report || !window.PermAuditReports) return;
+    const pdfBytes = window.PermAuditReports.generatePdf(report);
+    downloadBlob(pdfBytes, 'permaudit-report.pdf', 'application/pdf');
   });
 
   function runFullTabLaunchAnimation() {

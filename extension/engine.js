@@ -522,6 +522,520 @@
     return { findings, observedOrigins: uniqueOrigins };
   }
 
+  function isWildcardTldOrBroad(pattern) {
+    if (typeof pattern !== 'string') return false;
+    if (BROAD_HOST_PATTERNS.has(pattern)) return true;
+    return /^(\*|https?):\/\/\*\.[^./]+\/\*?$/i.test(pattern.trim());
+  }
+
+  function analyzeManifestAttackSurface(manifest = {}, hostPermissions = []) {
+    const surfaceFindings = [];
+    const seen = new Set();
+    const addSurface = (entry) => {
+      const key = `${entry.type}:${entry.declared}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      surfaceFindings.push(entry);
+    };
+
+    for (const host of hostPermissions) {
+      if (!BROAD_HOST_PATTERNS.has(host) && isWildcardTldOrBroad(host)) {
+        addSurface({
+          type: 'wildcard-domain',
+          declared: host,
+          suggested: [],
+          canNarrow: false,
+          confidence: 'medium',
+          description: `Wildcard top-level host pattern '${host}' grants access across many unrelated domains.`,
+          evidence: [],
+        });
+      }
+    }
+    for (const cs of manifest.content_scripts || []) {
+      for (const pattern of cs.matches || []) {
+        if (isWildcardTldOrBroad(pattern)) {
+          addSurface({
+            type: 'broad-content-script',
+            declared: pattern,
+            suggested: [],
+            canNarrow: false,
+            confidence: 'high',
+            description: `Content script injects extension code into broad pattern '${pattern}'.`,
+            evidence: [],
+          });
+        }
+      }
+    }
+    for (const extMatch of manifest.externally_connectable?.matches || []) {
+      if (isWildcardTldOrBroad(extMatch)) {
+        addSurface({
+          type: 'broad-externally-connectable',
+          declared: extMatch,
+          suggested: [],
+          canNarrow: false,
+          confidence: 'high',
+          description: `externally_connectable allows '${extMatch}' websites to message this extension directly.`,
+          evidence: [],
+        });
+      }
+    }
+    for (const war of manifest.web_accessible_resources || []) {
+      if (war && typeof war === 'object' && Array.isArray(war.matches)) {
+        for (const m of war.matches) {
+          if (isWildcardTldOrBroad(m)) {
+            addSurface({
+              type: 'broad-web-accessible',
+              declared: m,
+              suggested: [],
+              canNarrow: false,
+              confidence: 'medium',
+              description: `web_accessible_resources exposes extension assets to '${m}'.`,
+              evidence: [],
+            });
+          }
+        }
+      }
+    }
+    return surfaceFindings;
+  }
+
+  const DOM_HTML_PROP_SINKS = new Set(['innerHTML', 'outerHTML']);
+  const DOM_HTML_METHOD_SINKS = new Set(['insertAdjacentHTML']);
+  const DOC_WRITE_METHODS = new Set(['write', 'writeln']);
+  const TIMER_FUNCS = new Set(['setTimeout', 'setInterval']);
+  const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
+  const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d)/;
+
+  function isEmptyStringLiteral(node) {
+    if (!node) return false;
+    if (node.type === 'Literal' && node.value === '') return true;
+    return node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.every(q => q.value.cooked === '');
+  }
+
+  function isStringLikeNode(node) {
+    if (!node) return false;
+    if (node.type === 'Literal' && typeof node.value === 'string') return true;
+    if (node.type === 'TemplateLiteral') return true;
+    if (node.type === 'BinaryExpression' && node.operator === '+') {
+      return isStringLikeNode(node.left) || isStringLikeNode(node.right);
+    }
+    return false;
+  }
+
+  function extractInjectionRisks(ast, filename) {
+    const risks = [];
+    if (!ast) return risks;
+    const pushRisk = (item) => risks.push({
+      type: item.type,
+      severity: item.severity,
+      file: filename,
+      line: item.line ?? 1,
+      column: item.column ?? 0,
+      sink: item.sink,
+      description: item.description,
+      remediation: item.remediation,
+    });
+
+    getWalk().simple(ast, {
+      CallExpression(node) {
+        const { callee } = node;
+        const line = node.loc?.start.line ?? 1;
+        const column = node.loc?.start.column ?? 0;
+
+        if (callee.type === 'Identifier' && callee.name === 'eval') {
+          pushRisk({ type: 'eval-call', severity: 'critical', line, column, sink: 'eval()', description: 'Direct eval() call executes strings as JavaScript and enables arbitrary code injection.', remediation: 'Replace eval() with JSON.parse() or explicit lookup tables.' });
+          return;
+        }
+        if (callee.type === 'SequenceExpression' && callee.expressions.some(e => e.type === 'Identifier' && e.name === 'eval')) {
+          pushRisk({ type: 'eval-call', severity: 'critical', line, column, sink: 'indirect eval()', description: 'Indirect eval() call executes strings in global scope and bypasses static checks.', remediation: 'Remove indirect eval() and use safe structured parsing.' });
+          return;
+        }
+        if (callee.type === 'Identifier' && callee.name === 'Function') {
+          pushRisk({ type: 'new-function', severity: 'critical', line, column, sink: 'Function()', description: 'Function() constructor compiles runtime strings into executable code.', remediation: 'Use static functions instead of runtime code compilation.' });
+          return;
+        }
+        if (callee.type === 'Identifier' && TIMER_FUNCS.has(callee.name) && node.arguments.length >= 1) {
+          const firstArg = node.arguments[0];
+          if (isStringLikeNode(firstArg) && !isEmptyStringLiteral(firstArg)) {
+            pushRisk({ type: 'dynamic-timer-string', severity: 'high', line, column, sink: `${callee.name}(string)`, description: `${callee.name}() receives a string argument, acting like eval().`, remediation: `Pass a function callback to ${callee.name}() instead of a code string.` });
+          }
+          return;
+        }
+        if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
+          const propName = callee.property.name;
+          if (callee.object.type === 'Identifier' && callee.object.name === 'document' && DOC_WRITE_METHODS.has(propName)) {
+            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `document.${propName}()`, description: `document.${propName}() writes raw HTML directly to the document, creating XSS injection risk.`, remediation: 'Use DOM element creation (createElement + textContent) instead.' });
+            return;
+          }
+          if (DOM_HTML_METHOD_SINKS.has(propName)) {
+            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: 'insertAdjacentHTML()', description: 'insertAdjacentHTML() parses raw HTML strings into the DOM and risks XSS if input is untrusted.', remediation: 'Build nodes with document.createElement() and textContent.' });
+            return;
+          }
+          if (propName === 'postMessage' && node.arguments.length >= 2 && node.arguments[1].type === 'Literal' && node.arguments[1].value === '*') {
+            pushRisk({ type: 'unsafe-postmessage', severity: 'medium', line, column, sink: 'postMessage(*)', description: "postMessage() uses wildcard origin '*', exposing messages to any listening frame or page.", remediation: 'Specify the exact expected target origin instead of "*".' });
+            return;
+          }
+          if (propName === 'executeScript') {
+            const optionsArg = node.arguments.find(arg => arg && arg.type === 'ObjectExpression');
+            if (optionsArg && optionsArg.properties.some(p => p.type === 'Property' && p.key.type === 'Identifier' && p.key.name === 'code')) {
+              pushRisk({ type: 'dynamic-execute-script', severity: 'critical', line, column, sink: 'executeScript({ code })', description: 'executeScript({ code: ... }) injects raw code strings into web pages (unsafe and banned in MV3).', remediation: 'Use chrome.scripting.executeScript with a static file or function reference.' });
+            }
+          }
+        }
+      },
+      NewExpression(node) {
+        if (node.callee.type === 'Identifier' && node.callee.name === 'Function') {
+          pushRisk({ type: 'new-function', severity: 'critical', line: node.loc?.start.line ?? 1, column: node.loc?.start.column ?? 0, sink: 'new Function()', description: 'new Function() compiles runtime strings into executable JavaScript.', remediation: 'Replace runtime code generation with static functions.' });
+        }
+      },
+      AssignmentExpression(node) {
+        if (node.left.type === 'MemberExpression' && !node.left.computed && node.left.property.type === 'Identifier' && DOM_HTML_PROP_SINKS.has(node.left.property.name)) {
+          if (isEmptyStringLiteral(node.right)) return;
+          pushRisk({ type: 'dom-xss-sink', severity: 'high', line: node.loc?.start.line ?? 1, column: node.loc?.start.column ?? 0, sink: `.${node.left.property.name} =`, description: `Assigning HTML to .${node.left.property.name} can execute injected scripts if any value is unescaped.`, remediation: 'Use .textContent or safe DOM node APIs instead of raw HTML assignment.' });
+        }
+      },
+    });
+    return risks;
+  }
+
+  function extractHtmlInjectionRisks(htmlSource, filename) {
+    const risks = [];
+    if (!htmlSource || typeof htmlSource !== 'string') return risks;
+    const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    const srcAttrRegex = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
+    let match;
+    while ((match = scriptRegex.exec(htmlSource)) !== null) {
+      const attrs = match[1] || '';
+      const body = (match[2] || '').trim();
+      const line = htmlSource.slice(0, match.index).split('\n').length;
+      const srcMatch = srcAttrRegex.exec(attrs);
+      if (srcMatch) {
+        const rawSrc = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
+        if (/^https?:\/\//i.test(rawSrc)) {
+          risks.push({ type: 'remote-script-html', severity: 'critical', file: filename, line, column: 0, sink: `<script src="${rawSrc}">`, description: `HTML loads remote JavaScript from ${rawSrc}, allowing external code updates outside the extension package.`, remediation: 'Bundle vetted scripts locally inside the extension package.' });
+        }
+      } else if (body.length > 0) {
+        risks.push({ type: 'inline-script-html', severity: 'medium', file: filename, line, column: 0, sink: '<script>inline</script>', description: 'Inline <script> block found in extension HTML (violates standard extension CSP and weakens XSS isolation).', remediation: 'Move inline logic into a local external .js file referenced via <script src="...">.' });
+      }
+    }
+    return risks;
+  }
+
+  function classifyVendorBundle(filename, source) {
+    const bytes = typeof source === 'string' ? source.length : 0;
+    if (bytes < 100000) return { skip: false, reason: null, bytes };
+    const head = source.slice(0, 1200);
+    if (VENDOR_FILENAME_RE.test(filename) && VENDOR_BANNER_RE.test(head)) {
+      return { skip: true, reason: 'Matched known large vendor library (>=100 KB)', bytes };
+    }
+    return { skip: false, reason: null, bytes };
+  }
+
+  function resolveImportPath(fromFile, spec, knownFiles) {
+    if (!spec || typeof spec !== 'string') return null;
+    if (!spec.startsWith('.') && !spec.startsWith('/')) return null;
+    const base = resolveRelativePath(fromFile, spec);
+    if (!base) return null;
+    if (knownFiles.has(base)) return base;
+    for (const ext of ['.js', '.mjs', '/index.js', '/index.mjs']) {
+      if (knownFiles.has(base + ext)) return base + ext;
+    }
+    return null;
+  }
+
+  function summarizeBlockSignals(node, detectedApis, sinks) {
+    if (!node || !node.loc) return { sensitiveApis: [], sinks: [] };
+    const startLine = node.loc.start.line;
+    const endLine = node.loc.end.line;
+    return {
+      sensitiveApis: detectedApis.filter(a => a.line >= startLine && a.line <= endLine && isSensitiveSource(a.apiPath)),
+      sinks: sinks.filter(s => s.line >= startLine && s.line <= endLine),
+    };
+  }
+
+  function buildModuleExportIndex(fileRecords) {
+    const index = new Map();
+    for (const rec of fileRecords) {
+      const namedExports = new Map();
+      let defaultExport = null;
+      if (!rec.ast) {
+        index.set(rec.file, { namedExports, defaultExport });
+        continue;
+      }
+      const resolveExportId = (name) => {
+        if (name === 'browser' || name === 'chrome') return { kind: 'alias', target: name };
+        if (rec.aliasMap.has(name)) return { kind: 'alias', target: rec.aliasMap.get(name) };
+        if (rec.destructuredMap.has(name)) return { kind: 'destructured', target: rec.destructuredMap.get(name) };
+        return null;
+      };
+      getWalk().simple(rec.ast, {
+        ExportNamedDeclaration(node) {
+          if (node.declaration?.type === 'VariableDeclaration') {
+            for (const decl of node.declaration.declarations) {
+              if (decl.id.type === 'Identifier') {
+                const resolved = resolveExportId(decl.id.name);
+                if (resolved) namedExports.set(decl.id.name, resolved);
+                else {
+                  const sig = summarizeBlockSignals(decl, rec.detectedApis, rec.sinks);
+                  if (sig.sensitiveApis.length > 0 || sig.sinks.length > 0) namedExports.set(decl.id.name, { kind: 'helper', ...sig, file: rec.file });
+                }
+              }
+            }
+          } else if (node.declaration?.type === 'FunctionDeclaration' && node.declaration.id) {
+            const sig = summarizeBlockSignals(node.declaration, rec.detectedApis, rec.sinks);
+            if (sig.sensitiveApis.length > 0 || sig.sinks.length > 0) namedExports.set(node.declaration.id.name, { kind: 'helper', ...sig, file: rec.file });
+          }
+          for (const spec of node.specifiers || []) {
+            if (spec.local?.name && spec.exported?.name) {
+              const resolved = resolveExportId(spec.local.name);
+              if (resolved) namedExports.set(spec.exported.name, resolved);
+            }
+          }
+        },
+        ExportDefaultDeclaration(node) {
+          const decl = node.declaration;
+          if (decl.type === 'Identifier') defaultExport = resolveExportId(decl.name);
+          else if (decl.type === 'FunctionDeclaration' || decl.type === 'ArrowFunctionExpression' || decl.type === 'FunctionExpression') {
+            const sig = summarizeBlockSignals(decl, rec.detectedApis, rec.sinks);
+            if (sig.sensitiveApis.length > 0 || sig.sinks.length > 0) defaultExport = { kind: 'helper', ...sig, file: rec.file };
+          }
+        },
+        AssignmentExpression(node) {
+          if (node.left.type !== 'MemberExpression' || node.left.computed) return;
+          if (node.left.object.type === 'Identifier' && node.left.object.name === 'module' && node.left.property.name === 'exports' && node.right.type === 'Identifier') {
+            defaultExport = resolveExportId(node.right.name);
+          } else if (node.left.object.type === 'Identifier' && node.left.object.name === 'exports' && node.left.property.type === 'Identifier') {
+            const expName = node.left.property.name;
+            if (node.right.type === 'Identifier') {
+              const resolved = resolveExportId(node.right.name);
+              if (resolved) namedExports.set(expName, resolved);
+            } else {
+              const sig = summarizeBlockSignals(node.right, rec.detectedApis, rec.sinks);
+              if (sig.sensitiveApis.length > 0 || sig.sinks.length > 0) namedExports.set(expName, { kind: 'helper', ...sig, file: rec.file });
+            }
+          }
+        },
+      });
+      index.set(rec.file, { namedExports, defaultExport });
+    }
+    return index;
+  }
+
+  function resolveCrossFileBindings(ast, filename, exportIndex, knownFiles) {
+    const importedAliases = new Map();
+    const importedDestructured = new Map();
+    const importedSensitiveHelpers = [];
+    const importedSinkHelpers = [];
+    if (!ast) return { importedAliases, importedDestructured, importedSensitiveHelpers, importedSinkHelpers };
+
+    const applyBinding = (localName, entry, sourceFile) => {
+      if (!entry || !localName) return;
+      if (entry.kind === 'alias') importedAliases.set(localName, entry.target);
+      else if (entry.kind === 'destructured') importedDestructured.set(localName, entry.target);
+      else if (entry.kind === 'helper') {
+        if (entry.sensitiveApis?.length > 0) importedSensitiveHelpers.push({ localName, sourceFile, apis: entry.sensitiveApis });
+        if (entry.sinks?.length > 0) importedSinkHelpers.push({ localName, sourceFile, sinks: entry.sinks });
+      }
+    };
+
+    getWalk().simple(ast, {
+      ImportDeclaration(node) {
+        const targetFile = resolveImportPath(filename, node.source?.value, knownFiles);
+        if (!targetFile) return;
+        const mod = exportIndex.get(targetFile);
+        if (!mod) return;
+        for (const spec of node.specifiers || []) {
+          if (spec.type === 'ImportDefaultSpecifier') applyBinding(spec.local.name, mod.defaultExport, targetFile);
+          else if (spec.type === 'ImportSpecifier') applyBinding(spec.local.name, mod.namedExports.get(spec.imported.name), targetFile);
+        }
+      },
+      VariableDeclaration(node) {
+        for (const decl of node.declarations) {
+          if (!decl.init || decl.init.type !== 'CallExpression') continue;
+          const { callee, arguments: args } = decl.init;
+          if (callee.type !== 'Identifier' || callee.name !== 'require' || args[0]?.type !== 'Literal') continue;
+          const targetFile = resolveImportPath(filename, args[0].value, knownFiles);
+          if (!targetFile) continue;
+          const mod = exportIndex.get(targetFile);
+          if (!mod) continue;
+          if (decl.id.type === 'Identifier') applyBinding(decl.id.name, mod.defaultExport, targetFile);
+          else if (decl.id.type === 'ObjectPattern') {
+            for (const prop of decl.id.properties) {
+              if (prop.type !== 'Property' || prop.key.type !== 'Identifier') continue;
+              const localName = prop.value.type === 'Identifier' ? prop.value.name : prop.key.name;
+              applyBinding(localName, mod.namedExports.get(prop.key.name), targetFile);
+            }
+          }
+        }
+      },
+    });
+    return { importedAliases, importedDestructured, importedSensitiveHelpers, importedSinkHelpers };
+  }
+
+  function detectCrossFileExfiltration(fileSummaries) {
+    const risks = [];
+    const seenPairs = new Set();
+    const addCross = ({ sourceFile, sinkFile, sourceApis, sinks, via }) => {
+      const key = `${sourceFile}=>${sinkFile}:${sourceApis.map(a => a.apiPath).sort().join(',')}`;
+      if (seenPairs.has(key)) return;
+      seenPairs.add(key);
+      const sourcePaths = [...new Set(sourceApis.map(a => a.apiPath))];
+      const sinkNames = [...new Set(sinks.map(s => s.sink))];
+      risks.push({
+        type: 'potential-exfiltration-risk',
+        scope: 'cross-file',
+        severity: 'critical',
+        file: `${sourceFile} -> ${sinkFile}`,
+        sourceFile,
+        sinkFile,
+        sources: sourcePaths,
+        sinks: sinkNames,
+        lines: { source: sourceApis[0]?.line ?? 1, sink: sinks[0]?.line ?? 1 },
+        description: `Cross-file data flow (${via}): sensitive read (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}.`,
+      });
+    };
+
+    for (const f of fileSummaries) {
+      if (f.sinks.length > 0 && f.importedSensitiveHelpers.length > 0) {
+        for (const imp of f.importedSensitiveHelpers) {
+          if (imp.sourceFile !== f.file) addCross({ sourceFile: imp.sourceFile, sinkFile: f.file, sourceApis: imp.apis, sinks: f.sinks, via: `import ${imp.localName}()` });
+        }
+      }
+      const localSensitive = f.detectedApis.filter(a => isSensitiveSource(a.apiPath));
+      if (localSensitive.length > 0 && f.importedSinkHelpers.length > 0) {
+        for (const imp of f.importedSinkHelpers) {
+          if (imp.sourceFile !== f.file) addCross({ sourceFile: f.file, sinkFile: imp.sourceFile, sourceApis: localSensitive, sinks: imp.sinks, via: `helper ${imp.localName}()` });
+        }
+      }
+    }
+
+    const senders = fileSummaries.filter(
+      f => f.detectedApis.some(a => isSensitiveSource(a.apiPath)) &&
+           f.detectedApis.some(a => a.apiPath.endsWith('runtime.sendMessage') || a.apiPath.endsWith('runtime.connect') || a.apiPath.endsWith('tabs.sendMessage'))
+    );
+    const receivers = fileSummaries.filter(
+      f => f.sinks.length > 0 && f.detectedApis.some(a => a.apiPath.endsWith('runtime.onMessage') || a.apiPath.endsWith('runtime.onConnect'))
+    );
+    for (const sender of senders) {
+      for (const receiver of receivers) {
+        if (sender.file === receiver.file) continue;
+        addCross({ sourceFile: sender.file, sinkFile: receiver.file, sourceApis: sender.detectedApis.filter(a => isSensitiveSource(a.apiPath)), sinks: receiver.sinks, via: 'runtime messaging' });
+      }
+    }
+    return risks;
+  }
+
+  const HIGH_RISK_APIS = new Set(['cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy', 'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger']);
+
+  function computeSecurityProfile({
+    declaredPermissions = [],
+    hostPermissions = [],
+    findings = [],
+    hostFindings = [],
+    exfiltrationRisks = [],
+    injectionRisks = [],
+    parseErrors = [],
+    unresolvedAccesses = [],
+  }) {
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    const highlights = [];
+
+    let permPoints = 0;
+    const unused = findings.filter(f => f.label === 'potentially-unused');
+    const undeclared = findings.filter(f => f.label === 'detected-usage-not-declared');
+    const uncertain = findings.filter(f => f.label === 'uncertain');
+    const highRiskDecl = declaredPermissions.filter(p => HIGH_RISK_APIS.has(p));
+
+    if (undeclared.length > 0) {
+      permPoints += Math.min(25, undeclared.length * 15);
+      highlights.push(`${undeclared.length} permission(s) used in code without manifest declaration`);
+    }
+    if (unused.length > 0) {
+      permPoints += Math.min(18, unused.length * 8);
+      highlights.push(`${unused.length} declared permission(s) have no matching code usage`);
+    }
+    if (uncertain.length > 0 || parseErrors.length > 0 || unresolvedAccesses.length > 0) {
+      permPoints += Math.min(12, Math.max(1, uncertain.length) * 6);
+      highlights.push('Dynamic lookups or parse errors leave some permission checks uncertain');
+    }
+    if (highRiskDecl.length > 0 && unused.length === 0 && undeclared.length === 0) {
+      permPoints += Math.min(10, highRiskDecl.length * 3);
+    }
+    permPoints = clamp(permPoints, 0, 35);
+
+    let hostPoints = 0;
+    const broadHosts = hostFindings.filter(h => h.type === 'broad-host');
+    const broadCs = hostFindings.filter(h => h.type === 'broad-content-script');
+    const broadExt = hostFindings.filter(h => h.type === 'broad-externally-connectable' || h.type === 'broad-web-accessible');
+    const wildcards = hostFindings.filter(h => h.type === 'wildcard-domain');
+
+    if (broadHosts.length > 0) {
+      hostPoints += 15;
+      highlights.push(`Broad host permission declared (${broadHosts.map(h => h.declared).join(', ')})`);
+    }
+    if (broadCs.length > 0) {
+      hostPoints += 12;
+      highlights.push(`Content script injects into broad websites (${broadCs[0].declared})`);
+    }
+    if (broadExt.length > 0) hostPoints += 8;
+    if (wildcards.length > 0) hostPoints += Math.min(10, wildcards.length * 5);
+    if (hostPoints === 0 && hostPermissions.some(h => h === '<all_urls>' || h === '*://*/*')) hostPoints += 15;
+    hostPoints = clamp(hostPoints, 0, 25);
+
+    let exfilPoints = 0;
+    const crossExfil = exfiltrationRisks.filter(r => r.scope === 'cross-file');
+    const intraExfil = exfiltrationRisks.filter(r => r.scope !== 'cross-file');
+    if (intraExfil.length > 0) {
+      exfilPoints += Math.min(40, 35 + (intraExfil.length - 1) * 5);
+      highlights.unshift(`Sensitive API reads co-occur with network requests in ${intraExfil.length} script(s)`);
+    }
+    if (crossExfil.length > 0) {
+      exfilPoints += Math.min(40, 38 + (crossExfil.length - 1) * 2);
+      highlights.unshift('Cross-file data flow links sensitive API access to outbound network calls');
+    }
+    exfilPoints = clamp(exfilPoints, 0, 40);
+
+    let injPoints = 0;
+    const critInj = injectionRisks.filter(r => r.severity === 'critical');
+    const highInj = injectionRisks.filter(r => r.severity === 'high');
+    const medInj = injectionRisks.filter(r => r.severity === 'medium');
+    if (critInj.length > 0) {
+      injPoints += Math.min(35, critInj.length * 25);
+      highlights.unshift(`${critInj.length} critical code/remote-script injection risk(s) detected (${critInj[0].sink})`);
+    }
+    if (highInj.length > 0) {
+      injPoints += Math.min(20, highInj.length * 10);
+      if (critInj.length === 0) highlights.push(`${highInj.length} DOM/timer injection sink(s) detected (${highInj[0].sink})`);
+    }
+    if (medInj.length > 0) injPoints += Math.min(10, medInj.length * 4);
+    injPoints = clamp(injPoints, 0, 35);
+
+    const score = clamp(permPoints + hostPoints + exfilPoints + injPoints, 0, 100);
+    const grade = score === 0 ? 'Safe' : score < 25 ? 'Low' : score < 50 ? 'Moderate' : score < 75 ? 'High' : 'Critical';
+    const riskLabel = score === 0 ? 'SAFE' : score < 25 ? 'LOW RISK' : score < 50 ? 'MODERATE RISK' : score < 75 ? 'HIGH RISK' : 'CRITICAL';
+    const catStatus = (pts) => (pts === 0 ? 'clean' : pts < 15 ? 'low' : pts < 30 ? 'moderate' : 'high');
+
+    let summary = 'No permission bloat, injection sinks, or exfiltration indicators found.';
+    if (score >= 75) summary = 'Critical risks detected: likely sensitive data exfiltration or dangerous code injection.';
+    else if (score >= 50) summary = 'High risk profile: review broad permissions, outbound network flows, and injection sinks carefully.';
+    else if (score >= 25) summary = 'Moderate risk profile: some over-privileged access, host scope, or unsafe patterns should be tightened.';
+    else if (score > 0) summary = 'Low risk profile: minor permission, host, or code hardening improvements recommended.';
+
+    return {
+      score,
+      grade,
+      riskLabel,
+      summary,
+      categories: {
+        permissions: { score: clamp(Math.round((permPoints / 35) * 100), 0, 100), points: permPoints, maxPoints: 35, status: catStatus(permPoints) },
+        hostAccess: { score: clamp(Math.round((hostPoints / 25) * 100), 0, 100), points: hostPoints, maxPoints: 25, status: catStatus(hostPoints) },
+        exfiltration: { score: clamp(Math.round((exfilPoints / 40) * 100), 0, 100), points: exfilPoints, maxPoints: 40, status: catStatus(exfilPoints) },
+        injection: { score: clamp(Math.round((injPoints / 35) * 100), 0, 100), points: injPoints, maxPoints: 35, status: catStatus(injPoints) },
+      },
+      highlights: [...new Set(highlights)].slice(0, 5),
+    };
+  }
+
   function extractNetworkSinks(ast, filename) {
     const sinks = [];
     getWalk().simple(ast, {
@@ -833,22 +1347,28 @@
     const discovery = discoverEntrypoints(manifest, fileContents);
     const hasManifestEntrypoints = discovery.entryPoints.length > 0;
     const jsFiles = files.filter(f => /\.(js|mjs)$/i.test(f.name));
+    const htmlFiles = files.filter(f => /\.(html|htm)$/i.test(f.name));
 
-    const allDetectedApis = [];
-    const allUnresolvedAccesses = [];
     const allParseErrors = [];
-    const allExfiltrationRisks = [];
+    const allInjectionRisks = [];
+    const skippedVendorFiles = [];
     const allHostUrls = [];
     let hasDynamicUrls = false;
-    const mergedContextHints = {
-      tabsSensitiveRead: false,
-      webRequestBlocking: false,
-      clipboardRead: false,
-      clipboardWrite: false,
-      geolocation: false,
-    };
+
+    for (const htmlFile of htmlFiles) {
+      allInjectionRisks.push(...extractHtmlInjectionRisks(htmlFile.content || '', htmlFile.name));
+    }
+
+    const parsedRecords = [];
+    const knownFileSet = new Set(jsFiles.map(f => normalizeExtPath(f.name)));
 
     for (const file of jsFiles) {
+      const vendorCheck = classifyVendorBundle(file.name, file.content || '');
+      if (vendorCheck.skip) {
+        skippedVendorFiles.push({ file: file.name, bytes: vendorCheck.bytes, reason: vendorCheck.reason });
+        continue;
+      }
+
       const { ast, error } = parseSource(file.content, file.name);
       if (error) {
         allParseErrors.push(error);
@@ -856,11 +1376,68 @@
       }
 
       const { aliasMap, destructuredMap, constStringMap } = resolveAliases(ast);
-      const { detectedApis, unresolvedAccesses, contextHints } = extractApiUsage(ast, file.name, aliasMap, destructuredMap, constStringMap);
+      const usage = extractApiUsage(ast, file.name, aliasMap, destructuredMap, constStringMap);
+      const sinks = extractNetworkSinks(ast, file.name);
+      allInjectionRisks.push(...extractInjectionRisks(ast, file.name));
+      const hostEv = extractHostEvidence(ast, file.name, constStringMap);
+      allHostUrls.push(...hostEv.urls);
+      if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
 
-      const isUnreferenced = hasManifestEntrypoints && !discovery.reachableFiles.has(normalizeExtPath(file.name));
-      const sourceLines = (file.content || '').split(/\r?\n/);
-      for (const api of detectedApis) {
+      parsedRecords.push({
+        file: normalizeExtPath(file.name),
+        displayFile: file.name,
+        content: file.content || '',
+        ast,
+        aliasMap,
+        destructuredMap,
+        constStringMap,
+        sinks,
+        usage,
+      });
+    }
+
+    const exportIndex = buildModuleExportIndex(
+      parsedRecords.map(r => ({
+        file: r.file,
+        ast: r.ast,
+        aliasMap: r.aliasMap,
+        destructuredMap: r.destructuredMap,
+        detectedApis: r.usage.detectedApis,
+        sinks: r.sinks,
+      }))
+    );
+
+    const allDetectedApis = [];
+    const allUnresolvedAccesses = [];
+    const allExfiltrationRisks = [];
+    const mergedContextHints = {
+      tabsSensitiveRead: false,
+      webRequestBlocking: false,
+      clipboardRead: false,
+      clipboardWrite: false,
+      geolocation: false,
+    };
+    const crossFileSummaries = [];
+
+    for (const rec of parsedRecords) {
+      const cross = resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet);
+      let finalUsage = rec.usage;
+
+      if (cross.importedAliases.size > 0 || cross.importedDestructured.size > 0) {
+        const intraKeys = new Set(rec.usage.detectedApis.map(a => `${a.line}:${a.column}:${a.apiPath}`));
+        const mergedAlias = new Map([...cross.importedAliases, ...rec.aliasMap]);
+        const mergedDestructured = new Map([...cross.importedDestructured, ...rec.destructuredMap]);
+        finalUsage = extractApiUsage(rec.ast, rec.displayFile, mergedAlias, mergedDestructured, rec.constStringMap);
+        for (const api of finalUsage.detectedApis) {
+          if (!intraKeys.has(`${api.line}:${api.column}:${api.apiPath}`)) {
+            api.detectionMethod = 'cross-file-alias';
+          }
+        }
+      }
+
+      const isUnreferenced = hasManifestEntrypoints && !discovery.reachableFiles.has(rec.file);
+      const sourceLines = rec.content.split(/\r?\n/);
+      for (const api of finalUsage.detectedApis) {
         if (isUnreferenced && api.confidence === 'high') api.confidence = 'medium';
         const rawLine = sourceLines[api.line - 1];
         if (typeof rawLine === 'string') {
@@ -869,22 +1446,27 @@
         }
       }
 
-      if (contextHints) {
+      if (finalUsage.contextHints) {
         for (const key of Object.keys(mergedContextHints)) {
-          if (contextHints[key]) mergedContextHints[key] = true;
+          if (finalUsage.contextHints[key]) mergedContextHints[key] = true;
         }
       }
 
-      const sinks = extractNetworkSinks(ast, file.name);
-      const fileRisks = correlateExfiltration({ filename: file.name, detectedApis, sinks });
-      const hostEv = extractHostEvidence(ast, file.name, constStringMap);
-      allHostUrls.push(...hostEv.urls);
-      if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
-
-      allDetectedApis.push(...detectedApis);
-      allUnresolvedAccesses.push(...unresolvedAccesses);
+      const fileRisks = correlateExfiltration({ filename: rec.displayFile, detectedApis: finalUsage.detectedApis, sinks: rec.sinks });
+      allDetectedApis.push(...finalUsage.detectedApis);
+      allUnresolvedAccesses.push(...finalUsage.unresolvedAccesses);
       allExfiltrationRisks.push(...fileRisks);
+
+      crossFileSummaries.push({
+        file: rec.file,
+        detectedApis: finalUsage.detectedApis,
+        sinks: rec.sinks,
+        importedSensitiveHelpers: cross.importedSensitiveHelpers,
+        importedSinkHelpers: cross.importedSinkHelpers,
+      });
     }
+
+    allExfiltrationRisks.push(...detectCrossFileExfiltration(crossFileSummaries));
 
     const { findings, enrichedApis } = classifyFindings(
       declaredPermissions,
@@ -894,12 +1476,25 @@
       mergedContextHints
     );
 
-    const { findings: hostFindings, observedOrigins } = analyzeHostPermissions(hostPermissions, {
+    const { findings: hostScopeFindings, observedOrigins } = analyzeHostPermissions(hostPermissions, {
       urls: allHostUrls,
       hasDynamicUrls,
     });
+    const hostFindings = [...hostScopeFindings, ...analyzeManifestAttackSurface(manifest, hostPermissions)];
+
+    const securityProfile = computeSecurityProfile({
+      declaredPermissions,
+      hostPermissions,
+      findings,
+      hostFindings,
+      exfiltrationRisks: allExfiltrationRisks,
+      injectionRisks: allInjectionRisks,
+      parseErrors: allParseErrors,
+      unresolvedAccesses: allUnresolvedAccesses,
+    });
 
     return {
+      version: '1.1.0',
       fixtureId: manifest.fixtureId || manifest.name || 'custom-extension',
       declaredPermissions: [...declaredPermissions].sort(),
       hostPermissions: [...hostPermissions].sort(),
@@ -907,9 +1502,12 @@
       hostFindings,
       entryPoints: discovery.entryPoints,
       unreferencedFiles: discovery.unreferencedFiles,
+      skippedVendorFiles,
       detectedApis: enrichedApis,
       findings,
       exfiltrationRisks: allExfiltrationRisks,
+      injectionRisks: allInjectionRisks,
+      securityProfile,
       parseErrors: allParseErrors,
       unresolvedAccesses: allUnresolvedAccesses,
       filesScanned: jsFiles.length,

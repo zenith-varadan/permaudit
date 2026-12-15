@@ -203,3 +203,99 @@ export function analyzeHostPermissions(hostPermissions, hostEvidence) {
 
   return { findings, observedOrigins: uniqueOrigins };
 }
+
+function isWildcardTldOrBroad(pattern) {
+  if (typeof pattern !== 'string') return false;
+  if (BROAD_HOST_PATTERNS.has(pattern)) return true;
+  // e.g. *://*.com/* or https://*.org/* or *://*.*/*
+  return /^(\*|https?):\/\/\*\.[^./]+\/\*?$/i.test(pattern.trim());
+}
+
+/**
+ * Inspect manifest attack surface: content_scripts matches, externally_connectable,
+ * web_accessible_resources, and broad wildcard domain patterns in host permissions.
+ * Kept separate from analyzeHostPermissions() to preserve backward-compatible outputs.
+ *
+ * @param {object} manifest
+ * @param {string[]} hostPermissions
+ * @returns {Array<object>}
+ */
+export function analyzeManifestAttackSurface(manifest = {}, hostPermissions = []) {
+  const surfaceFindings = [];
+  const seen = new Set();
+
+  function addSurfaceFinding(entry) {
+    const key = `${entry.type}:${entry.declared}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    surfaceFindings.push(entry);
+  }
+
+  // 1. Broad TLD wildcards in declared hostPermissions (not already caught by BROAD_HOST_PATTERNS)
+  for (const host of hostPermissions) {
+    if (!BROAD_HOST_PATTERNS.has(host) && isWildcardTldOrBroad(host)) {
+      addSurfaceFinding({
+        type: 'wildcard-domain',
+        declared: host,
+        suggested: [],
+        canNarrow: false,
+        confidence: 'medium',
+        description: `Wildcard top-level host pattern '${host}' grants access across many unrelated domains.`,
+        evidence: [],
+      });
+    }
+  }
+
+  // 2. Content scripts match patterns
+  for (const cs of manifest.content_scripts || []) {
+    for (const pattern of cs.matches || []) {
+      if (isWildcardTldOrBroad(pattern)) {
+        addSurfaceFinding({
+          type: 'broad-content-script',
+          declared: pattern,
+          suggested: [],
+          canNarrow: false,
+          confidence: 'high',
+          description: `Content script injects extension code into broad pattern '${pattern}'.`,
+          evidence: [],
+        });
+      }
+    }
+  }
+
+  // 3. Externally connectable matches (web pages allowed to message the extension)
+  for (const extMatch of manifest.externally_connectable?.matches || []) {
+    if (isWildcardTldOrBroad(extMatch)) {
+      addSurfaceFinding({
+        type: 'broad-externally-connectable',
+        declared: extMatch,
+        suggested: [],
+        canNarrow: false,
+        confidence: 'high',
+        description: `externally_connectable allows '${extMatch}' websites to message this extension directly.`,
+        evidence: [],
+      });
+    }
+  }
+
+  // 4. Web accessible resources exposed to broad origins (MV3 format)
+  for (const war of manifest.web_accessible_resources || []) {
+    if (war && typeof war === 'object' && Array.isArray(war.matches)) {
+      for (const m of war.matches) {
+        if (isWildcardTldOrBroad(m)) {
+          addSurfaceFinding({
+            type: 'broad-web-accessible',
+            declared: m,
+            suggested: [],
+            canNarrow: false,
+            confidence: 'medium',
+            description: `web_accessible_resources exposes extension assets to '${m}'.`,
+            evidence: [],
+          });
+        }
+      }
+    }
+  }
+
+  return surfaceFindings;
+}

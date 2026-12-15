@@ -773,6 +773,112 @@
       color: var(--on-danger);
     }
 
+    /* Security Profile & Risk Score Card */
+    .security-profile-card {
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: var(--glass-shadow);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .risk-score-ring {
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      border: 5px solid var(--success);
+      background: rgba(12, 12, 16, 0.72);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto;
+    }
+
+    .risk-score-num {
+      font-family: var(--headline);
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .risk-score-caption {
+      font-size: 10px;
+      font-family: var(--mono);
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .risk-profile-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .risk-profile-title {
+      font-family: var(--headline);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .risk-profile-summary {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .risk-cat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 12px;
+    }
+
+    .risk-cat-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+
+    .risk-bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .risk-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 260ms ease;
+    }
+
+    .injection-alert-card {
+      background: rgba(69, 43, 0, 0.42);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--warning-border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .injection-alert-card.is-critical {
+      background: rgba(76, 5, 25, 0.42);
+      border-color: var(--danger-border);
+    }
+
     /* Stat Cards */
     .stats-row {
       display: grid;
@@ -951,7 +1057,7 @@
             </svg>
           </div>
           <span class="brand-title logo">PermAudit</span>
-          <span class="brand-badge">v1.0</span>
+          <span class="brand-badge">v1.1</span>
           <span class="brand-badge tab-mode-indicator" style="display: none; color: var(--primary); border-color: rgba(63, 63, 70, 0.85);">Tab Mode</span>
         </div>
         <span class="top-bar-subtitle">WebExtension Security Auditor · Offline Static Analysis</span>
@@ -1053,14 +1159,30 @@
   <div id="resultsArea" class="results-panel" style="display: none;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
       <div class="section-label" style="margin-bottom: 0;">Audit results</div>
-      <div style="display: flex; gap: 6px;">
+      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
         <button id="btnExportJson" class="btn-ghost" type="button" style="padding: 4px 10px; font-size: 11px;">Export JSON</button>
         <button id="btnExportHtml" class="btn-ghost" type="button" style="padding: 4px 10px; font-size: 11px;">Export HTML</button>
+        <button id="btnExportPdf" class="btn-ghost" type="button" style="padding: 4px 10px; font-size: 11px;">Export PDF</button>
       </div>
     </div>
     <div id="statusBanner" class="status-banner">
       <span id="statusText">Verified: Declared Permissions Supported by Code</span>
       <span id="statusTag" class="badge">Clean</span>
+    </div>
+
+    <div id="securityProfileCard" class="security-profile-card" style="display: none;">
+      <div id="riskScoreRing" class="risk-score-ring">
+        <div id="riskScoreNum" class="risk-score-num">0</div>
+        <div class="risk-score-caption">/ 100</div>
+      </div>
+      <div>
+        <div class="risk-profile-head">
+          <span class="risk-profile-title">Security Profile</span>
+          <span id="riskGradeBadge" class="badge badge-success">SAFE</span>
+        </div>
+        <div id="riskProfileSummary" class="risk-profile-summary">No permission bloat, injection sinks, or exfiltration indicators found.</div>
+        <div id="riskCatGrid" class="risk-cat-grid"></div>
+      </div>
     </div>
 
     <div class="stats-row">
@@ -1083,6 +1205,7 @@
     </div>
 
     <div id="exfilArea"></div>
+    <div id="injectionArea"></div>
 
     <div class="dashboard-grid">
       <div>
@@ -1166,6 +1289,7 @@
   <script src="libs/walk.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="engine.js"></script>
+  <script src="reports.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

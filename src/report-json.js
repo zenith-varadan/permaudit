@@ -4,19 +4,10 @@
  * Timestamps are excluded to ensure determinism across runs.
  */
 
-const PROTOTYPE_VERSION = '0.1.0';
+const PROTOTYPE_VERSION = '1.1.0';
 
 /**
  * @param {object} params
- * @param {string}   params.fixtureId
- * @param {string[]} params.declaredPermissions
- * @param {object[]} params.enrichedApis          All detected APIs with mapping info
- * @param {object[]} params.findings
- * @param {object[]} params.parseErrors
- * @param {object[]} params.unresolvedAccesses
- * @param {object[]} [params.exfiltrationRisks]   Potential exfiltration risks detected
- * @param {boolean}  params.analysisCompleteness  false if any parse error occurred
- * @param {string[]} params.limitations           Known caveats for this run
  * @returns {object}  The JSON-serializable report object.
  */
 export function buildReport({
@@ -27,11 +18,14 @@ export function buildReport({
   observedOrigins = [],
   entryPoints = [],
   unreferencedFiles = [],
+  skippedVendorFiles = [],
   enrichedApis,
   findings,
   parseErrors,
   unresolvedAccesses,
   exfiltrationRisks = [],
+  injectionRisks = [],
+  securityProfile = null,
   analysisCompleteness,
   limitations,
 }) {
@@ -46,7 +40,14 @@ export function buildReport({
     confidence: api.confidence,
   }));
 
+  const defaultLimitations = [
+    ...limitations,
+    'Results describe static evidence only and do not prove runtime behavior or actual necessity.',
+    'Cross-file analysis covers static ES module/CommonJS imports and runtime messaging; computed dynamic imports remain flagged.',
+  ];
+
   return {
+    version: PROTOTYPE_VERSION,
     prototypeVersion: PROTOTYPE_VERSION,
     fixtureId,
     declaredPermissions: [...declaredPermissions].sort(),
@@ -55,18 +56,16 @@ export function buildReport({
     hostFindings,
     entryPoints,
     unreferencedFiles,
+    skippedVendorFiles,
     detectedApis,
     findings,
     exfiltrationRisks,
+    injectionRisks,
+    securityProfile,
     parseErrors,
     unresolvedAccesses,
     analysisCompleteness,
-    limitations: [
-      ...limitations,
-      'Results describe static evidence only and do not prove runtime behavior or actual necessity.',
-      'Cross-file alias resolution is not implemented.',
-      'Exfiltration risk detection checks for intra-file co-occurrence of sensitive reads and network sinks.',
-    ],
+    limitations: defaultLimitations,
   };
 }
 

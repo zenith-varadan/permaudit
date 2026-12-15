@@ -107,12 +107,21 @@ async function run() {
 
   console.log('Testing custom code input...');
   await page.fill('#manifestInput', '["history"]');
-  await page.fill('#codeInput', 'chrome.history.search({text: ""});');
+  await page.fill('#codeInput', 'chrome.history.search({text: ""});\neval(dynamicPayload);');
   await page.click('#btnRunAudit');
 
   const customStatus = await page.textContent('#statusText');
   const customApis = await page.textContent('#statApis');
-  console.log(`Custom Audit Status: ${customStatus.trim()} | APIs detected: ${customApis.trim()}`);
+  const riskScore = await page.textContent('#riskScoreNum');
+  const injHtml = await page.innerHTML('#injectionArea');
+  const hasExportPdf = await page.isVisible('#btnExportPdf');
+  console.log(`Custom Audit Status: ${customStatus.trim()} | APIs: ${customApis.trim()} | Risk Score: ${riskScore.trim()} | PDF btn: ${hasExportPdf}`);
+  if (!injHtml.includes('eval()')) {
+    throw new Error('Expected toxic injection warning card for eval() in custom code tab');
+  }
+  if (!hasExportPdf) {
+    throw new Error('Expected Export PDF button to be visible in results area');
+  }
 
   const screenshotPath4 = path.resolve(__dirname, '../screenshot-popup-custom-result.png');
   await page.screenshot({ path: screenshotPath4, fullPage: false });
