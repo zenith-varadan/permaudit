@@ -382,6 +382,13 @@
       }
       .tab-mode-indicator {
         display: inline-flex !important;
+        background: transparent !important;
+        border-color: rgba(161, 161, 170, 0.25) !important;
+        color: var(--text-muted) !important;
+        font-weight: 500 !important;
+        box-shadow: none !important;
+        cursor: default;
+        pointer-events: none;
       }
     }
 
@@ -773,7 +780,7 @@
       color: var(--on-danger);
     }
 
-    /* Security Profile & Risk Score Card */
+    /* Security Profile & Risk Meter Card */
     .security-profile-card {
       background: var(--surface);
       backdrop-filter: blur(20px);
@@ -783,28 +790,44 @@
       border-radius: var(--radius);
       padding: 12px 14px;
       margin-bottom: 12px;
-      display: grid;
-      grid-template-columns: 92px 1fr;
-      gap: 14px;
-      align-items: center;
-    }
-
-    .risk-score-ring {
-      width: 84px;
-      height: 84px;
-      border-radius: 50%;
-      border: 5px solid var(--success);
-      background: rgba(12, 12, 16, 0.72);
       display: flex;
       flex-direction: column;
+      gap: 9px;
+    }
+
+    .risk-top-row {
+      display: flex;
+      justify-content: space-between;
       align-items: center;
-      justify-content: center;
-      margin: 0 auto;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .risk-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .risk-profile-title {
+      font-family: var(--headline);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .risk-score-pill {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(12, 12, 16, 0.72);
+      border: 1px solid var(--border);
+      font-family: var(--headline);
     }
 
     .risk-score-num {
-      font-family: var(--headline);
-      font-size: 24px;
+      font-size: 15px;
       font-weight: 700;
       line-height: 1;
       font-variant-numeric: tabular-nums;
@@ -814,54 +837,58 @@
       font-size: 10px;
       font-family: var(--mono);
       color: var(--text-muted);
-      margin-top: 2px;
     }
 
-    .risk-profile-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 6px;
-    }
-
-    .risk-profile-title {
-      font-family: var(--headline);
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    .risk-profile-summary {
-      font-size: 11.5px;
-      color: var(--text-muted);
-      margin-bottom: 8px;
-    }
-
-    .risk-cat-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 6px 12px;
-    }
-
-    .risk-cat-label {
-      display: flex;
-      justify-content: space-between;
-      font-size: 10.5px;
-      color: var(--text-muted);
-      margin-bottom: 2px;
-    }
-
-    .risk-bar-track {
-      height: 5px;
+    .risk-meter-track {
+      height: 7px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
 
-    .risk-bar-fill {
+    .risk-meter-fill {
       height: 100%;
       border-radius: 999px;
-      transition: width 260ms ease;
+    }
+
+    .risk-profile-summary {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .risk-cat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    @media (max-width: 560px) {
+      .risk-cat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .risk-chip {
+      background: rgba(14, 14, 18, 0.65);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .risk-chip-name {
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .risk-chip-val {
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: var(--headline);
     }
 
     .injection-alert-card {
@@ -1057,8 +1084,8 @@
             </svg>
           </div>
           <span class="brand-title logo">PermAudit</span>
-          <span class="brand-badge">v1.1</span>
-          <span class="brand-badge tab-mode-indicator" style="display: none; color: var(--primary); border-color: rgba(63, 63, 70, 0.85);">Tab Mode</span>
+          <span class="brand-badge">v1.1.0</span>
+          <span class="brand-badge tab-mode-indicator" style="display: none;">Full Tab</span>
         </div>
         <span class="top-bar-subtitle">WebExtension Security Auditor · Offline Static Analysis</span>
         <button id="btnOpenTab" class="btn-ghost btn-tab-mode-hide" title="Open Tab Mode" aria-label="Open Tab Mode" type="button" style="width: 32px; height: 32px; padding: 0; justify-content: center;">
@@ -1120,8 +1147,8 @@
           </button>
         </div>
 
-        <button id="btnOpenFolderTab" class="btn-ghost" style="width: 100%; justify-content: center; font-size: 11px; color: var(--primary);" type="button">
-          <span>Open in Full Tab (Prevents popup from closing on file select)</span>
+        <button id="btnOpenFolderTab" class="btn-ghost btn-tab-mode-hide" style="width: 100%; justify-content: center; font-size: 11px; color: var(--primary);" type="button">
+          <span>Open in Full Tab (File picker stays open)</span>
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
             <polyline points="15 3 21 3 21 9"></polyline>
@@ -1171,18 +1198,21 @@
     </div>
 
     <div id="securityProfileCard" class="security-profile-card" style="display: none;">
-      <div id="riskScoreRing" class="risk-score-ring">
-        <div id="riskScoreNum" class="risk-score-num">0</div>
-        <div class="risk-score-caption">/ 100</div>
-      </div>
-      <div>
-        <div class="risk-profile-head">
+      <div class="risk-top-row">
+        <div class="risk-title-group">
           <span class="risk-profile-title">Security Profile</span>
           <span id="riskGradeBadge" class="badge badge-success">SAFE</span>
         </div>
-        <div id="riskProfileSummary" class="risk-profile-summary">No permission bloat, injection sinks, or exfiltration indicators found.</div>
-        <div id="riskCatGrid" class="risk-cat-grid"></div>
+        <div id="riskScorePill" class="risk-score-pill">
+          <span id="riskScoreNum" class="risk-score-num">0</span>
+          <span class="risk-score-caption">/ 100 RISK</span>
+        </div>
       </div>
+      <div class="risk-meter-track">
+        <div id="riskMeterFill" class="risk-meter-fill" style="width: 0%; background: var(--success);"></div>
+      </div>
+      <div id="riskProfileSummary" class="risk-profile-summary">Clean audit: no permission bloat, toxic injection sinks, or exfiltration indicators found.</div>
+      <div id="riskCatGrid" class="risk-cat-grid"></div>
     </div>
 
     <div class="stats-row">

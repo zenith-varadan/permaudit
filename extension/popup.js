@@ -112,20 +112,60 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnOpenFolderTab = document.getElementById('btnOpenFolderTab');
   const folderStatus = document.getElementById('folderStatus');
 
+  function isPopupMode() {
+    return window.innerWidth < 672 && location.protocol !== 'file:';
+  }
+
+  function openInFullTab(queryString = '?launch=1') {
+    const base = location.href.split('?')[0];
+    const url = `${base}${queryString}`;
+    const closeIfPopup = () => {
+      if (window.innerWidth < 672 && location.protocol !== 'file:') {
+        window.close();
+      }
+    };
+    const api = (typeof browser !== 'undefined' && browser.tabs && browser.tabs.create)
+      ? browser
+      : (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create ? chrome : null);
+
+    if (api) {
+      try {
+        const res = api.tabs.create({ url });
+        if (res && typeof res.then === 'function') {
+          res.then(closeIfPopup).catch(closeIfPopup);
+        } else {
+          setTimeout(closeIfPopup, 40);
+        }
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    window.open(url, '_blank');
+    setTimeout(closeIfPopup, 40);
+  }
+
   if (btnSelectFolder && folderInput) {
-    btnSelectFolder.addEventListener('click', () => folderInput.click());
+    btnSelectFolder.addEventListener('click', () => {
+      if (isPopupMode()) {
+        openInFullTab('?tab=folder&launch=1&pick=folder');
+        return;
+      }
+      folderInput.click();
+    });
   }
   if (btnSelectFiles && filesInput) {
-    btnSelectFiles.addEventListener('click', () => filesInput.click());
+    btnSelectFiles.addEventListener('click', () => {
+      if (isPopupMode()) {
+        openInFullTab('?tab=folder&launch=1&pick=files');
+        return;
+      }
+      filesInput.click();
+    });
   }
   if (btnOpenFolderTab) {
     btnOpenFolderTab.addEventListener('click', () => {
-      const url = location.href.split('?')[0] + '?tab=folder&launch=1';
-      if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
-        chrome.tabs.create({ url });
-      } else {
-        window.open(url, '_blank');
-      }
+      openInFullTab('?tab=folder&launch=1');
     });
   }
 
@@ -339,13 +379,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Full Tab Button
   btnOpenTab.addEventListener('click', () => {
-    const base = location.href.split('?')[0];
-    const url = `${base}?launch=1`;
-    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
-      chrome.tabs.create({ url });
-    } else {
-      window.open(url, '_blank');
-    }
+    openInFullTab('?launch=1');
   });
 
   // Render Presets
@@ -538,8 +572,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderSecurityProfile(report) {
     const card = document.getElementById('securityProfileCard');
-    const ring = document.getElementById('riskScoreRing');
+    const pill = document.getElementById('riskScorePill');
     const numEl = document.getElementById('riskScoreNum');
+    const meterFill = document.getElementById('riskMeterFill');
     const gradeEl = document.getElementById('riskGradeBadge');
     const summaryEl = document.getElementById('riskProfileSummary');
     const catGrid = document.getElementById('riskCatGrid');
@@ -549,13 +584,17 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    card.style.display = 'grid';
+    card.style.display = 'flex';
     const score = p.score ?? 0;
-    const accent = score >= 75 ? 'var(--danger)' : score >= 25 ? 'var(--warning)' : 'var(--success)';
-    if (ring) ring.style.borderColor = accent;
+    const accent = score >= 75 ? 'var(--danger)' : score >= 50 ? '#fb923c' : score >= 25 ? 'var(--warning)' : 'var(--success)';
+    if (pill) pill.style.borderColor = accent;
     if (numEl) {
       numEl.textContent = String(score);
       numEl.style.color = accent;
+    }
+    if (meterFill) {
+      meterFill.style.width = `${score}%`;
+      meterFill.style.background = accent;
     }
     if (gradeEl) {
       gradeEl.textContent = p.riskLabel;
@@ -571,17 +610,15 @@ document.addEventListener('DOMContentLoaded', () => {
         { label: 'Injection', d: p.categories.injection },
       ];
       catGrid.innerHTML = items.map(it => {
-        const pct = it.d?.score ?? 0;
-        const barColor = pct >= 70 ? 'var(--danger)' : pct >= 25 ? 'var(--warning)' : 'var(--success)';
+        const st = it.d?.status || 'clean';
+        const col =
+          st === 'critical' || st === 'high' ? 'var(--danger)' :
+          st === 'moderate' || st === 'low' ? 'var(--warning)' :
+          'var(--success)';
         return `
-          <div>
-            <div class="risk-cat-label">
-              <span>${escapeHtml(it.label)}</span>
-              <span>${it.d?.points ?? 0}/${it.d?.maxPoints ?? 25}</span>
-            </div>
-            <div class="risk-bar-track">
-              <div class="risk-bar-fill" style="width:${pct}%;background:${barColor};"></div>
-            </div>
+          <div class="risk-chip">
+            <span class="risk-chip-name">${escapeHtml(it.label)}</span>
+            <span class="risk-chip-val" style="color:${col};">${escapeHtml(it.d?.tag || 'Clean')}</span>
           </div>`;
       }).join('');
     }
@@ -881,10 +918,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // Check URL params to restore tab if opened in a tab
   const urlParams = new URLSearchParams(window.location.search);
   const requestedTab = urlParams.get('tab');
+  const requestedPick = urlParams.get('pick');
   const shouldLaunchAnim = urlParams.get('launch') === '1' || window.innerWidth >= 672;
 
   if (requestedTab === 'folder') {
     setActiveTab(tabBtnFolder, paneFolder, 'folder');
+    if (requestedPick === 'files' && folderStatus) {
+      folderStatus.textContent = 'Full Tab ready — click "Select .xpi / .zip / Files" or drop your package here.';
+    } else if (requestedPick === 'folder' && folderStatus) {
+      folderStatus.textContent = 'Full Tab ready — click "Select Folder" or drop your extension folder here.';
+    }
   } else if (requestedTab === 'custom') {
     setActiveTab(tabBtnCustom, paneCustom, 'custom');
   } else {

@@ -1,10 +1,16 @@
 /**
  * extension/reports.js
- * Offline HTML and PDF 1.4 report generator for the PermAudit browser extension.
+ * Offline HTML and Executive Vector PDF 1.4 report generator for the PermAudit extension.
  * Zero external requests, zero inline scripts.
  */
 
 (function (root) {
+  const PAGE_W = 612;
+  const PAGE_H = 792;
+  const MARGIN = 40;
+  const CONTENT_W = PAGE_W - MARGIN * 2;
+  const FOOTER_Y = 44;
+
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -17,9 +23,15 @@
 
   function scoreColorVar(score) {
     if (score >= 75) return 'var(--danger)';
-    if (score >= 50) return '#f97316';
+    if (score >= 50) return '#fb923c';
     if (score >= 25) return 'var(--warning)';
     if (score > 0) return 'var(--info)';
+    return 'var(--success)';
+  }
+
+  function statusColorVar(status) {
+    if (status === 'critical' || status === 'high') return 'var(--danger)';
+    if (status === 'moderate' || status === 'low') return 'var(--warning)';
     return 'var(--success)';
   }
 
@@ -76,28 +88,23 @@
 
     const scoreAccent = scoreColorVar(profile.score);
     const categories = profile.categories || {};
-    const categoryBarsHtml = [
-      { label: 'Permissions Hygiene', data: categories.permissions },
-      { label: 'Host & Surface Scope', data: categories.hostAccess },
-      { label: 'Data Leak Risk', data: categories.exfiltration },
-      { label: 'Toxic Injection Risk', data: categories.injection },
+    const categoryCardsHtml = [
+      { label: 'Permissions', data: categories.permissions },
+      { label: 'Host Scope', data: categories.hostAccess },
+      { label: 'Data Leak', data: categories.exfiltration },
+      { label: 'Injection', data: categories.injection },
     ]
       .map(cat => {
-        const val = cat.data?.score ?? 0;
-        const pts = cat.data?.points ?? 0;
-        const maxPts = cat.data?.maxPoints ?? 25;
-        return `
-          <div class="cat-item">
-            <div class="cat-head"><span>${escapeHtml(cat.label)}</span><strong>${pts}/${maxPts} pts</strong></div>
-            <div class="bar-track"><div class="bar-fill" style="width:${val}%;background:${scoreColorVar(val)};"></div></div>
-          </div>`;
+        const tag = cat.data?.tag || 'Clean';
+        const col = statusColorVar(cat.data?.status || 'clean');
+        return `<div class="cat-chip"><div class="cat-chip-name">${escapeHtml(cat.label)}</div><div class="cat-chip-val" style="color:${col};">${escapeHtml(tag)}</div></div>`;
       })
       .join('');
 
     const highlightsHtml =
       profile.highlights && profile.highlights.length > 0
         ? `<ul class="highlights-list">${profile.highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
-        : '<p class="muted-note">No over-privileged permissions, broad host exposures, or toxic sinks were flagged.</p>';
+        : '';
 
     const exfiltrationHtml = hasExfil
       ? `<section class="section"><div class="section-head"><h2>Data Exfiltration Risk Analysis</h2><span class="badge badge-danger">${exfiltrationRisks.length} Alert(s)</span></div><div class="stack">${exfiltrationRisks
@@ -144,8 +151,9 @@
 
     const vendorNote =
       skippedVendors.length > 0
-        ? `<p class="muted-note" style="margin-top:0.75rem;">Fast-path vendor skip: ${skippedVendors.length} large library file(s) skipped.</p>`
+        ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped.</p>`
         : '';
+    const versionStr = report.version || '1.1.0';
 
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
@@ -154,63 +162,56 @@
 :root{--bg:#0b0e14;--card-bg:#121722;--card-elev:#171d2b;--text:#f1f5f9;--text-muted:#94a3b8;--border:#263043;--danger:#ef4444;--danger-bg:rgba(239,68,68,0.12);--warning:#f59e0b;--warning-bg:rgba(245,158,11,0.12);--success:#10b981;--success-bg:rgba(16,185,129,0.12);--info:#38bdf8;--font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:radial-gradient(circle at top center,#141b29 0%,var(--bg) 60%);color:var(--text);font-family:var(--font);line-height:1.55;padding:2rem 1rem}
-.container{max-width:1080px;margin:0 auto}
-header{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:1.5rem 1.75rem;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem}
-.brand-title{font-size:1.55rem;font-weight:700}.brand-sub{color:var(--text-muted);font-size:0.9rem;margin-top:0.2rem}
-.target-meta{display:flex;flex-direction:column;align-items:flex-end;gap:0.3rem;font-size:0.88rem}
-.status-banner{padding:1.1rem 1.4rem;border-radius:12px;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem}
+.container{max-width:1060px;margin:0 auto}
+header{background:var(--card-bg);border:1px solid var(--border);border-top:3px solid #38bdf8;border-radius:14px;padding:1.4rem 1.75rem;margin-bottom:1.15rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem}
+.brand-title{font-size:1.5rem;font-weight:700}.brand-sub{color:var(--text-muted);font-size:0.88rem;margin-top:0.2rem}
+.target-meta{display:flex;flex-direction:column;align-items:flex-end;gap:0.3rem;font-size:0.86rem}
+.status-banner{padding:1rem 1.35rem;border-radius:12px;margin-bottom:1.15rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem}
 .status-safe{background:var(--success-bg);border:1px solid var(--success)}.status-warning{background:var(--warning-bg);border:1px solid var(--warning)}.status-danger{background:var(--danger-bg);border:1px solid var(--danger)}
-.profile-grid{display:grid;grid-template-columns:260px 1fr;gap:1.25rem;margin-bottom:1.25rem}
-.score-card,.breakdown-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:1.4rem}
-.score-card{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.score-ring{width:112px;height:112px;border-radius:50%;border:6px solid ${scoreAccent};background:var(--card-elev);display:flex;flex-direction:column;align-items:center;justify-content:center;margin-bottom:0.85rem}
-.score-val{font-size:2.1rem;font-weight:800;line-height:1;color:${scoreAccent}}.score-max{font-size:0.75rem;color:var(--text-muted);margin-top:0.2rem}.score-grade{font-size:1rem;font-weight:700;color:${scoreAccent}}
-.cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0.9rem 1.25rem;margin-bottom:1rem}
-.cat-head{display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:0.35rem}
-.bar-track{height:8px;border-radius:999px;background:#1e2636;overflow:hidden}.bar-fill{height:100%;border-radius:999px}
-.highlights-list{padding-left:1.2rem;font-size:0.9rem}.highlights-list li{margin-bottom:0.25rem}.muted-note{color:var(--text-muted);font-size:0.86rem}
-.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.9rem;margin-bottom:1.25rem}
-.stat-card{background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:1rem;text-align:center}
-.stat-num{font-size:1.75rem;font-weight:700}.stat-label{font-size:0.78rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-top:0.2rem}
-.section{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:1.4rem;margin-bottom:1.25rem;page-break-inside:avoid}
-.section-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem}
-.section h2{font-size:1.15rem;font-weight:600}.stack{display:flex;flex-direction:column;gap:0.75rem}
-.alert-card{border-radius:10px;padding:1rem 1.15rem;border:1px solid var(--border)}.alert-danger{background:var(--danger-bg);border-color:var(--danger)}.alert-warning{background:var(--warning-bg);border-color:var(--warning)}
-.alert-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem}
-.meta-grid{display:flex;flex-wrap:wrap;gap:0.75rem 1.5rem;margin-top:0.55rem;font-size:0.88rem}.fix-tip{margin-top:0.5rem;font-size:0.86rem;color:#cbd5e1}
-table{width:100%;border-collapse:collapse;text-align:left;font-size:0.9rem}th,td{padding:0.65rem 0.85rem;border-bottom:1px solid var(--border);vertical-align:top}
-th{color:var(--text-muted);font-weight:600;background:var(--card-elev);font-size:0.8rem;text-transform:uppercase}.empty-cell{text-align:center;color:var(--text-muted);padding:1.25rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.16);padding:0.12rem 0.38rem;border-radius:5px;font-size:0.84em;color:#7dd3fc;word-break:break-word}
-.badge{display:inline-block;padding:0.25rem 0.65rem;border-radius:9999px;font-size:0.73rem;font-weight:700;text-transform:uppercase}
+.profile-panel{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:1.35rem 1.5rem;margin-bottom:1.15rem}
+.profile-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem}
+.profile-title-wrap{display:flex;align-items:center;gap:0.75rem}
+.score-pill{display:inline-flex;align-items:baseline;gap:0.3rem;padding:0.3rem 0.85rem;border-radius:999px;border:1px solid ${scoreAccent};background:var(--card-elev)}
+.score-val{font-size:1.35rem;font-weight:800;color:${scoreAccent};line-height:1}.score-max{font-size:0.75rem;color:var(--text-muted)}
+.meter-track{height:9px;border-radius:999px;background:#1e2636;overflow:hidden;margin-bottom:0.75rem}.meter-fill{height:100%;border-radius:999px;background:${scoreAccent}}
+.cat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.75rem;margin-top:0.9rem}
+.cat-chip{background:var(--card-elev);border:1px solid var(--border);border-radius:10px;padding:0.65rem 0.8rem}
+.cat-chip-name{font-size:0.73rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted)}.cat-chip-val{font-size:0.96rem;font-weight:700;margin-top:0.15rem}
+.highlights-list{padding-left:1.2rem;margin-top:0.85rem;font-size:0.89rem}.highlights-list li{margin-bottom:0.2rem}.muted-note{color:var(--text-muted);font-size:0.86rem}
+.stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0.85rem;margin-bottom:1.15rem}
+.stat-card{background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:0.95rem;text-align:center}
+.stat-num{font-size:1.7rem;font-weight:700}.stat-label{font-size:0.76rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-top:0.18rem}
+.section{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:1.35rem;margin-bottom:1.15rem;page-break-inside:avoid}
+.section-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.9rem}
+.section h2{font-size:1.1rem;font-weight:600}.stack{display:flex;flex-direction:column;gap:0.75rem}
+.alert-card{border-radius:10px;padding:1rem 1.15rem;border:1px solid var(--border);border-left-width:4px}.alert-danger{background:var(--danger-bg);border-color:var(--danger)}.alert-warning{background:var(--warning-bg);border-color:var(--warning)}
+.alert-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.45rem}
+.meta-grid{display:flex;flex-wrap:wrap;gap:0.7rem 1.4rem;margin-top:0.5rem;font-size:0.86rem}.fix-tip{margin-top:0.45rem;font-size:0.85rem;color:#cbd5e1}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:0.89rem}th,td{padding:0.65rem 0.85rem;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--text-muted);font-weight:600;background:var(--card-elev);font-size:0.78rem;text-transform:uppercase}.empty-cell{text-align:center;color:var(--text-muted);padding:1.2rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.16);padding:0.12rem 0.38rem;border-radius:5px;font-size:0.83em;color:#7dd3fc;word-break:break-word}
+.badge{display:inline-block;padding:0.24rem 0.65rem;border-radius:9999px;font-size:0.72rem;font-weight:700;text-transform:uppercase}
 .badge-success{background:var(--success-bg);color:var(--success);border:1px solid var(--success)}.badge-warning{background:var(--warning-bg);color:var(--warning);border:1px solid var(--warning)}
 .badge-danger{background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger)}.badge-info{background:rgba(56,189,248,0.14);color:var(--info);border:1px solid var(--info)}
-.conf-tag{font-size:0.75rem;font-weight:700;text-transform:uppercase}.conf-high{color:var(--success)}.conf-medium{color:var(--warning)}.conf-low{color:var(--danger)}
-.method-tag{background:rgba(255,255,255,0.08);padding:0.15rem 0.45rem;border-radius:5px;font-size:0.78rem}
-@media (max-width:760px){.profile-grid,.cat-grid{grid-template-columns:1fr}.target-meta{align-items:flex-start}}
-@media print{body{background:#fff;color:#0f172a;padding:0}header,.score-card,.breakdown-card,.stat-card,.section{background:#fff;border-color:#cbd5e1}th{background:#f1f5f9;color:#334155}code{background:#f1f5f9;color:#0369a1;border-color:#cbd5e1}.muted-note,.brand-sub,.stat-label{color:#475569}}
+.conf-tag{font-size:0.74rem;font-weight:700;text-transform:uppercase}.conf-high{color:var(--success)}.conf-medium{color:var(--warning)}.conf-low{color:var(--danger)}
+.method-tag{background:rgba(255,255,255,0.08);padding:0.14rem 0.44rem;border-radius:5px;font-size:0.77rem}
+@media (max-width:760px){.cat-grid,.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.target-meta{align-items:flex-start}}
+@media print{body{background:#fff;color:#0f172a;padding:0}header,.profile-panel,.cat-chip,.stat-card,.section{background:#fff;border-color:#cbd5e1}th{background:#f1f5f9;color:#334155}code{background:#f1f5f9;color:#0369a1;border-color:#cbd5e1}.muted-note,.brand-sub,.stat-label{color:#475569}}
 </style></head>
 <body><div class="container">
 <header><div><div class="brand-title">PermAudit Security Report</div><div class="brand-sub">Offline Static AST WebExtension Permission, Exfiltration &amp; Injection Inspector</div></div>
-<div class="target-meta"><div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div><div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div></div></header>
+<div class="target-meta"><div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div><div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div><div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div></div></header>
 <div class="status-banner ${statusBannerClass}"><div><strong>Security Verdict</strong><div class="muted-note">${escapeHtml(profile.summary)}</div></div>${statusBadge}</div>
-<div class="profile-grid">
-<div class="score-card"><div class="score-ring"><div class="score-val">${profile.score}</div><div class="score-max">/ 100 RISK</div></div><div class="score-grade">${escapeHtml(profile.riskLabel)}</div><div class="muted-note" style="margin-top:0.25rem;">Security Grade: <strong>${escapeHtml(profile.grade)}</strong></div></div>
-<div class="breakdown-card"><h2 style="font-size:1.05rem;margin-bottom:0.85rem;">Security Profile Breakdown</h2><div class="cat-grid">${categoryBarsHtml}</div>${highlightsHtml}${vendorNote}</div>
-</div>
-<div class="stats-grid">
-<div class="stat-card"><div class="stat-num">${detectedApis.length}</div><div class="stat-label">APIs Detected</div></div>
-<div class="stat-card"><div class="stat-num">${findings.length}</div><div class="stat-label">Permission Findings</div></div>
-<div class="stat-card"><div class="stat-num" style="color:${hasExfil ? 'var(--danger)' : 'var(--success)'};">${exfiltrationRisks.length}</div><div class="stat-label">Exfiltration Risks</div></div>
-<div class="stat-card"><div class="stat-num" style="color:${hasInj ? 'var(--warning)' : 'var(--success)'};">${injectionRisks.length}</div><div class="stat-label">Injection Risks</div></div>
-</div>
+<section class="profile-panel"><div class="profile-top"><div class="profile-title-wrap"><h2 style="font-size:1.08rem;">Security Profile Breakdown</h2><span class="badge ${profile.score >= 75 ? 'badge-danger' : profile.score >= 25 ? 'badge-warning' : 'badge-success'}">${escapeHtml(profile.riskLabel)}</span></div><div class="score-pill"><span class="score-val">${profile.score}</span><span class="score-max">/ 100 RISK (${escapeHtml(profile.grade)})</span></div></div><div class="meter-track"><div class="meter-fill" style="width:${profile.score}%;"></div></div><div class="cat-grid">${categoryCardsHtml}</div>${highlightsHtml}${vendorNote}</section>
+<div class="stats-grid"><div class="stat-card"><div class="stat-num">${detectedApis.length}</div><div class="stat-label">APIs Detected</div></div><div class="stat-card"><div class="stat-num">${findings.length}</div><div class="stat-label">Permission Findings</div></div><div class="stat-card"><div class="stat-num" style="color:${hasExfil ? 'var(--danger)' : 'var(--success)'};">${exfiltrationRisks.length}</div><div class="stat-label">Exfiltration Risks</div></div><div class="stat-card"><div class="stat-num" style="color:${hasInj ? 'var(--warning)' : 'var(--success)'};">${injectionRisks.length}</div><div class="stat-label">Injection Risks</div></div></div>
 ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
 <section class="section"><div class="section-head"><h2>Declared vs Detected Permission Findings</h2></div><table><thead><tr><th>Permission</th><th>Finding Label</th><th>Explanation</th><th>Evidence</th></tr></thead><tbody>${findingsRows || '<tr><td colspan="4" class="empty-cell">No permission findings recorded.</td></tr>'}</tbody></table></section>
 <section class="section"><div class="section-head"><h2>Source Code Evidence Locations</h2></div><table><thead><tr><th>File</th><th>Location</th><th>API Member Path</th><th>Mapped Permission</th><th>Detection Method</th><th>Confidence</th></tr></thead><tbody>${evidenceRows || '<tr><td colspan="6" class="empty-cell">No WebExtension API calls detected.</td></tr>'}</tbody></table></section>
-<footer style="margin-top:1.5rem;text-align:center;color:var(--text-muted);font-size:0.84rem;">PermAudit v${escapeHtml(report.version || '1.1.0')} &bull; Safe Static AST Analysis &bull; Zero Code Execution &bull; Print-ready for PDF</footer>
+<footer style="margin-top:1.5rem;text-align:center;color:var(--text-muted);font-size:0.84rem;">PermAudit v${escapeHtml(versionStr)} &bull; Safe Static AST Analysis &bull; Zero Code Execution &bull; Print-ready for PDF</footer>
 </div></body></html>`;
   }
 
-  function sanitizePdfText(str) {
+  function escPdf(str) {
     return String(str ?? '')
       .replace(/[^\x20-\x7E]/g, ' ')
       .replace(/\\/g, '\\\\')
@@ -218,106 +219,266 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
       .replace(/\)/g, '\\)');
   }
 
-  function wrapText(text, maxChars = 84) {
+  function wrapByWidth(text, maxWidthPt, fontSize = 9, isMono = false) {
+    const avgCharW = fontSize * (isMono ? 0.6 : 0.49);
+    const maxChars = Math.max(10, Math.floor(maxWidthPt / avgCharW));
     const words = String(text ?? '').split(/\s+/).filter(Boolean);
     const lines = [];
-    let current = '';
-    for (const word of words) {
-      if ((current + (current ? ' ' : '') + word).length > maxChars) {
-        if (current) lines.push(current);
-        current = word.length > maxChars ? word.slice(0, maxChars) : word;
+    let line = '';
+    for (const w of words) {
+      if (!line) {
+        let rest = w;
+        while (rest.length > maxChars) {
+          lines.push(rest.slice(0, maxChars));
+          rest = rest.slice(maxChars);
+        }
+        line = rest;
+      } else if ((line + ' ' + w).length <= maxChars) {
+        line += ' ' + w;
       } else {
-        current += (current ? ' ' : '') + word;
+        lines.push(line);
+        let rest = w;
+        while (rest.length > maxChars) {
+          lines.push(rest.slice(0, maxChars));
+          rest = rest.slice(maxChars);
+        }
+        line = rest;
       }
     }
-    if (current) lines.push(current);
+    if (line) lines.push(line);
     return lines.length > 0 ? lines : [''];
   }
 
+  function scoreTheme(score) {
+    if (score >= 75) return { rgb: '0.86 0.15 0.22', tint: '0.99 0.93 0.94' };
+    if (score >= 50) return { rgb: '0.92 0.35 0.05', tint: '1.00 0.95 0.91' };
+    if (score >= 25) return { rgb: '0.85 0.47 0.02', tint: '1.00 0.97 0.90' };
+    if (score > 0) return { rgb: '0.01 0.52 0.78', tint: '0.93 0.97 1.00' };
+    return { rgb: '0.02 0.59 0.41', tint: '0.92 0.99 0.96' };
+  }
+
+  function statusRgb(status) {
+    if (status === 'critical' || status === 'high') return '0.84 0.14 0.20';
+    if (status === 'moderate' || status === 'low') return '0.82 0.46 0.02';
+    return '0.02 0.58 0.40';
+  }
+
   function generatePdf(report) {
-    const profile = report.securityProfile || { score: 0, grade: 'Safe', riskLabel: 'SAFE', summary: 'Clean', categories: {}, highlights: [] };
+    const profile = report.securityProfile || { score: 0, grade: 'Safe', riskLabel: 'SAFE', summary: 'Clean audit.', categories: {}, highlights: [] };
+    const versionStr = report.version || '1.1.0';
     const pages = [];
     let cmds = [];
-    let y = 740;
+    let y = PAGE_H - MARGIN;
 
-    function ensureSpace(needed = 24) {
-      if (y - needed < 52) {
-        pages.push(cmds.join('\n'));
-        cmds = [];
-        y = 750;
-        addLine('PermAudit Security Report (cont.)', { font: 'F2', size: 10, color: '0.45 0.50 0.58' });
-        y -= 6;
+    function rect(x, bottomY, w, h, { fill, stroke, lineWidth = 0.75 } = {}) {
+      if (fill && stroke) cmds.push(`${fill} rg ${stroke} RG ${lineWidth} w ${x.toFixed(1)} ${bottomY.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re B`);
+      else if (fill) cmds.push(`${fill} rg ${x.toFixed(1)} ${bottomY.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re f`);
+      else if (stroke) cmds.push(`${stroke} RG ${lineWidth} w ${x.toFixed(1)} ${bottomY.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re S`);
+    }
+    function txt(str, x, baselineY, { font = 'F1', size = 9.5, color = '0.10 0.14 0.22' } = {}) {
+      cmds.push(`BT /${font} ${size} Tf ${color} rg ${x.toFixed(1)} ${baselineY.toFixed(1)} Td (${escPdf(str)}) Tj ET`);
+    }
+    function newPage() {
+      pages.push(cmds);
+      cmds = [];
+      y = PAGE_H - 42;
+      txt(`PermAudit Security Report  |  Target: ${report.fixtureId}`, MARGIN, y, { font: 'F2', size: 9, color: '0.42 0.48 0.56' });
+      cmds.push(`0.85 0.89 0.94 RG 0.75 w ${MARGIN} ${y - 6} m ${PAGE_W - MARGIN} ${y - 6} l S`);
+      y -= 22;
+    }
+    function ensureSpace(needed) {
+      if (y - needed < FOOTER_Y + 18) newPage();
+    }
+    function drawSectionTitle(title, badgeText = '') {
+      ensureSpace(44);
+      y -= 8;
+      txt(title, MARGIN, y - 10, { font: 'F2', size: 11.5, color: '0.07 0.13 0.24' });
+      if (badgeText) txt(badgeText, MARGIN + CONTENT_W - badgeText.length * 4.9, y - 10, { font: 'F2', size: 8.5, color: '0.40 0.47 0.56' });
+      cmds.push(`0.82 0.86 0.92 RG 1 w ${MARGIN} ${y - 16} m ${MARGIN + CONTENT_W} ${y - 16} l S`);
+      y -= 26;
+    }
+    function drawCallout({ title, badge, body, fix, isCritical }) {
+      const borderRgb = isCritical ? '0.86 0.16 0.24' : '0.88 0.55 0.04';
+      const fillRgb = isCritical ? '0.99 0.94 0.95' : '1.00 0.97 0.91';
+      const bodyLines = wrapByWidth(body, CONTENT_W - 26, 9);
+      const fixLines = fix ? wrapByWidth(`Fix: ${fix}`, CONTENT_W - 26, 8.5) : [];
+      const boxH = 26 + bodyLines.length * 12 + (fixLines.length ? fixLines.length * 11 + 4 : 0) + 8;
+      ensureSpace(boxH + 8);
+      const bottomY = y - boxH;
+      rect(MARGIN, bottomY, CONTENT_W, boxH, { fill: fillRgb, stroke: '0.86 0.88 0.92', lineWidth: 0.6 });
+      rect(MARGIN, bottomY, 4, boxH, { fill: borderRgb });
+      txt(title, MARGIN + 12, y - 15, { font: 'F2', size: 9.5, color: '0.08 0.11 0.18' });
+      const badgeTextW = badge.length * 4.8;
+      const badgeW = Math.max(48, badgeTextW + 14);
+      const badgeX = MARGIN + CONTENT_W - badgeW - 10;
+      rect(badgeX, y - 19, badgeW, 13, { fill: borderRgb });
+      txt(badge, badgeX + (badgeW - badgeTextW) / 2, y - 15.5, { font: 'F2', size: 7.5, color: '1 1 1' });
+      let cy = y - 30;
+      for (const line of bodyLines) { txt(line, MARGIN + 12, cy, { font: 'F1', size: 9, color: '0.18 0.23 0.32' }); cy -= 12; }
+      if (fixLines.length) {
+        cy -= 2;
+        for (const fl of fixLines) { txt(fl, MARGIN + 12, cy, { font: 'F1', size: 8.5, color: '0.32 0.38 0.48' }); cy -= 11; }
       }
+      y = bottomY - 8;
     }
-    function addLine(text, { font = 'F1', size = 10, x = 48, color = '0.10 0.14 0.22', gap = 14 } = {}) {
-      ensureSpace(gap + 4);
-      cmds.push(`BT /${font} ${size} Tf ${color} rg ${x} ${y} Td (${sanitizePdfText(text)}) Tj ET`);
-      y -= gap;
-    }
-    function addSection(title) {
-      ensureSpace(34);
-      y -= 6;
-      cmds.push(`0.86 0.90 0.95 RG 1 w 48 ${y + 10} m 564 ${y + 10} l S`);
-      addLine(title, { font: 'F2', size: 12, color: '0.07 0.22 0.45', gap: 18 });
-    }
-    function addWrapped(prefix, body, indent = 48) {
-      const wrapped = wrapText(`${prefix}${body}`, 84);
-      for (let i = 0; i < wrapped.length; i++) {
-        addLine(wrapped[i], { font: 'F1', size: 9.5, x: i === 0 ? indent : indent + 10, gap: 13 });
+    function drawTable(columns, rows, emptyMsg) {
+      const headerH = 22;
+      const drawHeader = () => {
+        rect(MARGIN, y - headerH, CONTENT_W, headerH, { fill: '0.12 0.17 0.26' });
+        let cx = MARGIN + 8;
+        for (const col of columns) { txt(col.label.toUpperCase(), cx, y - 14, { font: 'F2', size: 7.5, color: '0.94 0.96 0.99' }); cx += col.width; }
+        y -= headerH;
+      };
+      ensureSpace(headerH + 26);
+      drawHeader();
+      if (!rows.length) {
+        rect(MARGIN, y - 24, CONTENT_W, 24, { fill: '0.98 0.99 1.00', stroke: '0.86 0.89 0.93', lineWidth: 0.6 });
+        txt(emptyMsg, MARGIN + 10, y - 15, { font: 'F1', size: 9, color: '0.40 0.46 0.55' });
+        y -= 30;
+        return;
       }
+      rows.forEach((row, idx) => {
+        const cellLines = columns.map((col, ci) => wrapByWidth(row[ci] ?? '', col.width - 14, col.mono ? 8 : 8.5, Boolean(col.mono)));
+        const maxLines = Math.max(...cellLines.map(l => l.length));
+        const rowH = Math.max(20, maxLines * 11 + 9);
+        if (y - rowH < FOOTER_Y + 18) { newPage(); drawHeader(); }
+        rect(MARGIN, y - rowH, CONTENT_W, rowH, { fill: idx % 2 === 1 ? '0.97 0.98 0.99' : '1.00 1.00 1.00', stroke: '0.86 0.89 0.93', lineWidth: 0.5 });
+        let cx = MARGIN + 8;
+        for (let ci = 0; ci < columns.length; ci++) {
+          const col = columns[ci];
+          let cy = y - 13;
+          for (const line of cellLines[ci]) {
+            txt(line, cx, cy, { font: col.mono ? 'F3' : col.bold ? 'F2' : 'F1', size: col.mono ? 8 : 8.5, color: '0.12 0.16 0.24' });
+            cy -= 11;
+          }
+          cx += col.width;
+        }
+        y -= rowH;
+      });
+      y -= 8;
     }
 
-    cmds.push('0.07 0.09 0.15 rg 48 704 516 56 re f');
-    cmds.push('BT /F2 17 Tf 0.96 0.98 1.00 rg 62 736 Td (PermAudit Security Audit Report) Tj ET');
-    cmds.push(`BT /F1 9.5 Tf 0.68 0.76 0.88 rg 62 718 Td (${sanitizePdfText(`Version ${report.version || '1.1.0'} | Target: ${report.fixtureId} | Offline Static AST Analysis`)}) Tj ET`);
-    y = 684;
+    const headerH = 66;
+    rect(MARGIN, y - headerH, CONTENT_W, headerH, { fill: '0.07 0.10 0.17' });
+    rect(MARGIN, y - headerH, 5, headerH, { fill: '0.22 0.74 0.97' });
+    txt('PermAudit Security Audit Report', MARGIN + 18, y - 24, { font: 'F2', size: 17, color: '0.97 0.98 1.00' });
+    txt(`Version ${versionStr}  |  Offline Static AST Inspector  |  Zero Code Execution`, MARGIN + 18, y - 41, { font: 'F1', size: 8.8, color: '0.64 0.72 0.84' });
+    txt(`Target: ${report.fixtureId}`, MARGIN + 18, y - 56, { font: 'F2', size: 9, color: '0.49 0.83 0.99' });
+    y -= headerH + 14;
 
-    const scoreColor =
-      profile.score >= 75 ? '0.80 0.15 0.18' :
-      profile.score >= 50 ? '0.85 0.40 0.08' :
-      profile.score >= 25 ? '0.78 0.50 0.05' :
-      '0.06 0.52 0.34';
-    addLine(`SECURITY PROFILE: ${profile.riskLabel} (${profile.score}/100)  [Grade: ${profile.grade}]`, { font: 'F2', size: 12, color: scoreColor, gap: 16 });
-    addWrapped('Summary: ', profile.summary);
+    const theme = scoreTheme(profile.score);
+    const summaryLines = wrapByWidth(profile.summary, 390, 9);
+    const profileCardH = Math.max(106, 76 + summaryLines.length * 12);
+    const cardBottom = y - profileCardH;
+    rect(MARGIN, cardBottom, CONTENT_W, profileCardH, { fill: '0.97 0.98 0.99', stroke: '0.82 0.86 0.91', lineWidth: 0.8 });
+    rect(MARGIN + 12, y - 64, 96, 52, { fill: theme.tint, stroke: theme.rgb, lineWidth: 1.4 });
+    txt(`${profile.score}`, MARGIN + 24, y - 34, { font: 'F2', size: 22, color: theme.rgb });
+    txt('/ 100', MARGIN + 60, y - 33, { font: 'F1', size: 9, color: '0.38 0.44 0.54' });
+    txt(profile.riskLabel, MARGIN + 22, y - 52, { font: 'F2', size: 8.2, color: theme.rgb });
+    txt(`SECURITY PROFILE: ${profile.riskLabel} (${profile.score}/100, Grade ${profile.grade})`, MARGIN + 122, y - 22, { font: 'F2', size: 10, color: '0.07 0.12 0.22' });
+
+    const trackX = MARGIN + 122;
+    const trackW = CONTENT_W - 136;
+    rect(trackX, y - 34, trackW, 6, { fill: '0.87 0.90 0.94' });
+    if (profile.score > 0) rect(trackX, y - 34, Math.max(6, (trackW * profile.score) / 100), 6, { fill: theme.rgb });
+    let sy = y - 48;
+    for (const sl of summaryLines) { txt(sl, trackX, sy, { font: 'F1', size: 8.8, color: '0.28 0.34 0.44' }); sy -= 11.5; }
+
     const cats = profile.categories || {};
-    addLine(`Category Points -> Permissions: ${cats.permissions?.points ?? 0}/35 | Hosts: ${cats.hostAccess?.points ?? 0}/25 | Data Leak: ${cats.exfiltration?.points ?? 0}/40 | Injection: ${cats.injection?.points ?? 0}/35`, { font: 'F3', size: 8.5, color: '0.25 0.30 0.40', gap: 15 });
-    addWrapped('Declared API Permissions: ', (report.declaredPermissions || []).join(', ') || 'none');
-    addWrapped('Declared Host Patterns: ', (report.hostPermissions || []).join(', ') || 'none');
-
-    if (profile.highlights?.length) {
-      addSection('Key Security Highlights');
-      profile.highlights.forEach(h => addWrapped('- ', h));
-    }
+    const chipSpecs = [
+      { name: 'PERMISSIONS', d: cats.permissions },
+      { name: 'HOST SCOPE', d: cats.hostAccess },
+      { name: 'DATA LEAK', d: cats.exfiltration },
+      { name: 'INJECTION', d: cats.injection },
+    ];
+    const chipGap = 8;
+    const chipW = (CONTENT_W - 24 - chipGap * 3) / 4;
+    chipSpecs.forEach((c, i) => {
+      const cx = MARGIN + 12 + i * (chipW + chipGap);
+      const cy = cardBottom + 10;
+      rect(cx, cy, chipW, 28, { fill: '1 1 1', stroke: '0.84 0.88 0.92', lineWidth: 0.6 });
+      txt(c.name, cx + 8, cy + 18, { font: 'F2', size: 6.8, color: '0.45 0.51 0.60' });
+      txt(c.d?.tag || 'Clean', cx + 8, cy + 6.5, { font: 'F2', size: 8.5, color: statusRgb(c.d?.status) });
+    });
+    y = cardBottom - 12;
 
     const exfils = report.exfiltrationRisks || [];
-    addSection(`Data Exfiltration Alerts (${exfils.length})`);
-    if (!exfils.length) addLine('No intra-file or cross-file data exfiltration flows detected.', { color: '0.06 0.52 0.34' });
-    else exfils.forEach(r => addWrapped(`[${String(r.severity || 'high').toUpperCase()}] ${r.file}: `, r.description));
-
     const injections = report.injectionRisks || [];
-    addSection(`Toxic Code & HTML Injection Risks (${injections.length})`);
-    if (!injections.length) addLine('No eval, Function(), dynamic executeScript, remote script, or DOM XSS sinks detected.', { color: '0.06 0.52 0.34' });
-    else injections.forEach(inj => addWrapped(`[${String(inj.severity || 'high').toUpperCase()}] ${inj.file} L${inj.line} (${inj.sink}): `, inj.description));
-
-    const hostFindings = report.hostFindings || [];
-    addSection(`Host & Manifest Attack Surface (${hostFindings.length})`);
-    if (!hostFindings.length) addLine('No overly broad host permissions or content script match patterns detected.');
-    else hostFindings.forEach(h => addWrapped(`[${h.type}] ${h.declared}: `, h.description));
-
     const findings = report.findings || [];
-    addSection(`Permission Verification Findings (${findings.length})`);
-    if (!findings.length) addLine('No permission findings recorded.');
-    else findings.forEach(f => addWrapped(`[${f.label}] ${f.permission ?? 'n/a'}: `, f.description));
-
     const apis = report.detectedApis || [];
-    addSection(`Detected API Evidence (${apis.length} calls)`);
-    if (!apis.length) addLine('No WebExtension API calls detected.');
-    else {
-      apis.slice(0, 60).forEach(api => addLine(`${api.file}:${api.line}  ${api.apiPath}  [${api.detectionMethod} / ${api.confidence}] -> perm:${api.requiredPermission ?? 'none'}`, { font: 'F3', size: 8.5, gap: 12 }));
-      if (apis.length > 60) addLine(`... plus ${apis.length - 60} additional API call(s).`, { size: 9 });
+    const kpis = [
+      { label: 'APIS DETECTED', val: String(apis.length), col: '0.07 0.12 0.22' },
+      { label: 'FINDINGS', val: String(findings.length), col: '0.07 0.12 0.22' },
+      { label: 'EXFILTRATION', val: String(exfils.length), col: exfils.length ? '0.84 0.14 0.20' : '0.02 0.58 0.40' },
+      { label: 'INJECTION SINKS', val: String(injections.length), col: injections.length ? '0.82 0.46 0.02' : '0.02 0.58 0.40' },
+    ];
+    kpis.forEach((k, i) => {
+      const kx = MARGIN + i * (chipW + chipGap);
+      rect(kx, y - 42, chipW, 42, { fill: '1 1 1', stroke: '0.84 0.88 0.92', lineWidth: 0.7 });
+      txt(k.val, kx + 10, y - 22, { font: 'F2', size: 15, color: k.col });
+      txt(k.label, kx + 10, y - 35, { font: 'F2', size: 6.8, color: '0.45 0.51 0.60' });
+    });
+    y -= 52;
+
+    txt(`Declared Permissions: ${(report.declaredPermissions || []).join(', ') || 'none'}`, MARGIN, y - 6, { font: 'F1', size: 8.5, color: '0.30 0.36 0.46' });
+    txt(`Declared Hosts: ${(report.hostPermissions || []).join(', ') || 'none'}`, MARGIN, y - 18, { font: 'F1', size: 8.5, color: '0.30 0.36 0.46' });
+    y -= 28;
+
+    if (exfils.length > 0) {
+      drawSectionTitle('Data Exfiltration Alerts', `${exfils.length} Alert(s)`);
+      exfils.forEach(r => drawCallout({
+        title: `${r.scope === 'cross-file' ? 'Cross-File Data Flow' : 'Intra-File Data Exfiltration'} (${r.file})`,
+        badge: String(r.severity || 'high').toUpperCase(),
+        body: r.description,
+        fix: `Source: ${(r.sources || []).join(', ')} (L${r.lines?.source ?? 1}) -> Sink: ${(r.sinks || []).join(', ')} (L${r.lines?.sink ?? 1})`,
+        isCritical: true,
+      }));
+    }
+    if (injections.length > 0) {
+      drawSectionTitle('Toxic Code & HTML Injection Risks', `${injections.length} Finding(s)`);
+      injections.forEach(inj => drawCallout({
+        title: `${inj.sink} — ${inj.file} (Line ${inj.line})`,
+        badge: String(inj.severity || 'high').toUpperCase(),
+        body: inj.description,
+        fix: inj.remediation,
+        isCritical: inj.severity === 'critical',
+      }));
     }
 
-    pages.push(cmds.join('\n'));
+    const hostFindings = report.hostFindings || [];
+    if (hostFindings.length > 0 || (report.hostPermissions || []).length > 0) {
+      drawSectionTitle('Host & Manifest Surface Analysis', `${hostFindings.length} Pattern(s)`);
+      drawTable(
+        [{ label: 'Scope', width: 105, mono: true }, { label: 'Pattern', width: 125, mono: true }, { label: 'Assessment', width: 302 }],
+        hostFindings.map(h => [h.type, h.declared, h.description]),
+        'No overly broad host permissions or content-script patterns detected.'
+      );
+    }
+
+    drawSectionTitle('Permission Verification Decisions', `${findings.length} Item(s)`);
+    drawTable(
+      [{ label: 'Permission', width: 84, mono: true, bold: true }, { label: 'Status', width: 156, mono: true }, { label: 'Explanation', width: 292 }],
+      findings.map(f => [f.permission ?? 'n/a', f.label, f.description]),
+      'No declared or detected permission findings recorded.'
+    );
+
+    drawSectionTitle('Detected API Evidence', `${apis.length} Call(s)`);
+    drawTable(
+      [{ label: 'Location', width: 118, mono: true }, { label: 'API Path', width: 190, mono: true }, { label: 'Method', width: 114, mono: true }, { label: 'Confidence', width: 110, bold: true }],
+      apis.slice(0, 80).map(a => [`${a.file}:${a.line}`, a.apiPath, a.detectionMethod, a.confidence]),
+      'No WebExtension API calls detected in analyzed code.'
+    );
+
+    pages.push(cmds);
+    const totalPages = pages.length;
+    const pageStreams = pages.map((pageCmds, i) => {
+      const out = [...pageCmds];
+      out.push(`0.84 0.88 0.93 RG 0.75 w ${MARGIN} ${FOOTER_Y + 12} m ${PAGE_W - MARGIN} ${FOOTER_Y + 12} l S`);
+      out.push(`BT /F1 8 Tf 0.45 0.51 0.60 rg ${MARGIN} ${FOOTER_Y} Td (${escPdf(`PermAudit v${versionStr} | Offline Static AST Analysis | Zero Code Execution`)}) Tj ET`);
+      const pLabel = `Page ${i + 1} of ${totalPages}`;
+      out.push(`BT /F2 8 Tf 0.45 0.51 0.60 rg ${(PAGE_W - MARGIN - pLabel.length * 4.5).toFixed(1)} ${FOOTER_Y} Td (${escPdf(pLabel)}) Tj ET`);
+      return out.join('\n');
+    });
 
     const objects = [];
     const pageObjIds = [];
@@ -329,12 +490,12 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
     objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n');
 
     let nextId = 6;
-    for (const streamBody of pages) {
+    for (const streamBody of pageStreams) {
       const pageId = nextId++;
       const contentId = nextId++;
       pageObjIds.push(pageId);
       const streamBytes = new TextEncoder().encode(streamBody);
-      objects.push(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
+      objects.push(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
       objects.push(`${contentId} 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n${streamBody}\nendstream\nendobj\n`);
     }
     objects[pagesIdx] = `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>\nendobj\n`;

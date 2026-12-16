@@ -134,9 +134,22 @@ async function run() {
   await page.waitForTimeout(350);
   await page.click('button[data-preset="exfiltration"]');
 
+  const openTabVisibleInFull = await page.isVisible('#btnOpenTab');
+  if (openTabVisibleInFull) {
+    throw new Error('Expected #btnOpenTab to be hidden in Full Tab mode');
+  }
+
   const screenshotFullTab = path.resolve(__dirname, '../screenshot-full-tab.png');
   await page.screenshot({ path: screenshotFullTab, fullPage: false });
   console.log(`Saved screenshot full tab mode: ${screenshotFullTab}`);
+
+  await page.click('#tabBtnFolder');
+  await page.waitForTimeout(250);
+  const openFolderTabVisibleInFull = await page.isVisible('#btnOpenFolderTab');
+  if (openFolderTabVisibleInFull) {
+    throw new Error('Expected #btnOpenFolderTab to be hidden in Full Tab mode');
+  }
+  console.log('Verified Full Tab hides all Open in Full Tab buttons.');
 
   // Test Full Tab Launch Animation (?launch=1)
   console.log('Testing Full Tab Launch Animation...');

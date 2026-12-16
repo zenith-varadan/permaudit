@@ -30,7 +30,7 @@ function collectFiles(dir, acc = []) {
 
 async function main() {
   const manifest = JSON.parse(readFileSync(join(EXT_DIR, 'manifest.json'), 'utf8'));
-  const version = manifest.version || '0.1.0';
+  const version = manifest.version || '1.1.0';
   const baseName = `permaudit-${version}`;
 
   const zip = new JSZip();

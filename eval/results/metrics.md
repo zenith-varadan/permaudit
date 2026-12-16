@@ -1,7 +1,7 @@
 # PermAudit Evaluation Results (36-Fixture Corpus)
 
 - **Corpus size:** 36 extensions (43 declared-permission decisions)
-- **Median analysis time:** 2.34 ms (p95: 4.18 ms)
+- **Median analysis time:** 2.42 ms (p95: 4.28 ms)
 - **Host narrowing agreement:** 3/3 (100.0%)
 
 ## Unused-Permission Detection Comparison

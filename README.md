@@ -3,7 +3,7 @@
 Offline, zero-permission Manifest V3 extension and Node.js static-analysis auditor for WebExtensions.  
 Parses extension manifests, HTML entry points, and JavaScript sources with Acorn AST analysis to verify declared permissions against code evidence, narrow broad host patterns, and flag potential data exfiltration.
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Node.js requirement:** ≥ 20.0.0  
 **Safety guarantee:** 100% static analysis and 100% offline. Analyzed code is **never executed**, PermAudit requests **zero browser permissions**, and zero network requests are made.
 
@@ -59,7 +59,7 @@ npm run test:ui
 # Run the 36-fixture evaluation benchmark vs grep and Mozilla addons-linter
 npm run eval
 
-# Build distributable packages (dist/permaudit-1.0.0.zip and .xpi)
+# Build distributable packages (dist/permaudit-1.1.0.zip and .xpi)
 npm run package
 
 # Analyze a folder or fixture via CLI (add --html to generate audit-report.html)

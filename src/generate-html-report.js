@@ -1,6 +1,6 @@
 /**
  * generate-html-report.js
- * Generates a self-contained, modern, print-friendly HTML audit report.
+ * Generates a clean, modern, print-ready HTML security audit report.
  * Works 100% offline with zero external requests or inline scripts.
  */
 
@@ -8,9 +8,15 @@ import { computeSecurityProfile } from './risk-scorer.js';
 
 function scoreColorVar(score) {
   if (score >= 75) return 'var(--danger)';
-  if (score >= 50) return '#f97316';
+  if (score >= 50) return '#fb923c';
   if (score >= 25) return 'var(--warning)';
   if (score > 0) return 'var(--info)';
+  return 'var(--success)';
+}
+
+function statusColorVar(status) {
+  if (status === 'critical' || status === 'high') return 'var(--danger)';
+  if (status === 'moderate' || status === 'low') return 'var(--warning)';
   return 'var(--success)';
 }
 
@@ -25,7 +31,6 @@ export function generateHtmlReport(report) {
   const profile =
     report.securityProfile ||
     computeSecurityProfile({
-      declaredPermissions: report.declaredPermissions || [],
       hostPermissions: report.hostPermissions || [],
       findings: report.findings || [],
       hostFindings: report.hostFindings || [],
@@ -79,39 +84,27 @@ export function generateHtmlReport(report) {
 
   const scoreAccent = scoreColorVar(profile.score);
   const categories = profile.categories || {};
-  const categoryList = [
-    { key: 'permissions', label: 'Permissions Hygiene', data: categories.permissions },
-    { key: 'hostAccess', label: 'Host & Surface Scope', data: categories.hostAccess },
-    { key: 'exfiltration', label: 'Data Leak Risk', data: categories.exfiltration },
-    { key: 'injection', label: 'Toxic Injection Risk', data: categories.injection },
-  ];
-
-  const categoryBarsHtml = categoryList
+  const categoryCardsHtml = [
+    { label: 'Permissions', data: categories.permissions },
+    { label: 'Host Scope', data: categories.hostAccess },
+    { label: 'Data Leak', data: categories.exfiltration },
+    { label: 'Injection', data: categories.injection },
+  ]
     .map(cat => {
-      const val = cat.data?.score ?? 0;
-      const pts = cat.data?.points ?? 0;
-      const maxPts = cat.data?.maxPoints ?? 25;
-      const barColor = scoreColorVar(val);
+      const tag = cat.data?.tag || 'Clean';
+      const col = statusColorVar(cat.data?.status || 'clean');
       return `
-        <div class="cat-item">
-          <div class="cat-head">
-            <span>${escapeHtml(cat.label)}</span>
-            <strong>${pts}/${maxPts} pts</strong>
-          </div>
-          <div class="bar-track">
-            <div class="bar-fill" style="width: ${val}%; background: ${barColor};"></div>
-          </div>
-        </div>
-      `;
+        <div class="cat-chip">
+          <div class="cat-chip-name">${escapeHtml(cat.label)}</div>
+          <div class="cat-chip-val" style="color:${col};">${escapeHtml(tag)}</div>
+        </div>`;
     })
     .join('');
 
   const highlightsHtml =
     profile.highlights && profile.highlights.length > 0
-      ? `<ul class="highlights-list">${profile.highlights
-          .map(h => `<li>${escapeHtml(h)}</li>`)
-          .join('')}</ul>`
-      : `<p class="muted-note">No over-privileged permissions, broad host exposures, or toxic sinks were flagged.</p>`;
+      ? `<ul class="highlights-list">${profile.highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
+      : '';
 
   const exfiltrationHtml = hasExfiltration
     ? `
@@ -216,9 +209,8 @@ export function generateHtmlReport(report) {
   const findingsRows = findings
     .map(f => {
       let badgeClass = 'badge-success';
-      if (f.label === 'potentially-unused') badgeClass = 'badge-warning';
+      if (f.label === 'potentially-unused' || f.label === 'uncertain') badgeClass = 'badge-warning';
       if (f.label === 'detected-usage-not-declared') badgeClass = 'badge-danger';
-      if (f.label === 'uncertain') badgeClass = 'badge-warning';
       if (f.label === 'unmapped-api') badgeClass = 'badge-info';
 
       return `
@@ -249,7 +241,7 @@ export function generateHtmlReport(report) {
 
   const vendorNotice =
     skippedVendors.length > 0
-      ? `<p class="muted-note" style="margin-top:0.75rem;">Fast-path vendor skip: ${skippedVendors.length} large library file(s) skipped (${escapeHtml(skippedVendors.map(v => v.file).join(', '))}).</p>`
+      ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped (${escapeHtml(skippedVendors.map(v => v.file).join(', '))}).</p>`
       : '';
 
   const versionStr = report.version || report.prototypeVersion || '1.1.0';
@@ -285,26 +277,27 @@ export function generateHtmlReport(report) {
       line-height: 1.55;
       padding: 2rem 1rem;
     }
-    .container { max-width: 1080px; margin: 0 auto; }
+    .container { max-width: 1060px; margin: 0 auto; }
     header {
       background: var(--card-bg);
       border: 1px solid var(--border);
+      border-top: 3px solid #38bdf8;
       border-radius: 14px;
-      padding: 1.5rem 1.75rem;
-      margin-bottom: 1.25rem;
+      padding: 1.4rem 1.75rem;
+      margin-bottom: 1.15rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 1rem;
     }
-    .brand-title { font-size: 1.55rem; font-weight: 700; letter-spacing: -0.02em; }
-    .brand-sub { color: var(--text-muted); font-size: 0.9rem; margin-top: 0.2rem; }
-    .target-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; font-size: 0.88rem; }
+    .brand-title { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .brand-sub { color: var(--text-muted); font-size: 0.88rem; margin-top: 0.2rem; }
+    .target-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; font-size: 0.86rem; }
     .status-banner {
-      padding: 1.1rem 1.4rem;
+      padding: 1rem 1.35rem;
       border-radius: 12px;
-      margin-bottom: 1.25rem;
+      margin-bottom: 1.15rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -315,75 +308,75 @@ export function generateHtmlReport(report) {
     .status-warning { background: var(--warning-bg); border: 1px solid var(--warning); }
     .status-danger { background: var(--danger-bg); border: 1px solid var(--danger); }
 
-    .profile-grid {
-      display: grid;
-      grid-template-columns: 260px 1fr;
-      gap: 1.25rem;
-      margin-bottom: 1.25rem;
-    }
-    .score-card, .breakdown-card {
+    .profile-panel {
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 1.4rem;
+      padding: 1.35rem 1.5rem;
+      margin-bottom: 1.15rem;
     }
-    .score-card {
+    .profile-top {
       display: flex;
-      flex-direction: column;
+      justify-content: space-between;
       align-items: center;
-      justify-content: center;
-      text-align: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
     }
-    .score-ring {
-      width: 112px;
-      height: 112px;
-      border-radius: 50%;
-      border: 6px solid ${scoreAccent};
+    .profile-title-wrap { display: flex; align-items: center; gap: 0.75rem; }
+    .score-pill {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.3rem;
+      padding: 0.3rem 0.85rem;
+      border-radius: 999px;
+      border: 1px solid ${scoreAccent};
       background: var(--card-elev);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 0.85rem;
     }
-    .score-val { font-size: 2.1rem; font-weight: 800; line-height: 1; color: ${scoreAccent}; }
-    .score-max { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem; }
-    .score-grade { font-size: 1rem; font-weight: 700; color: ${scoreAccent}; letter-spacing: 0.04em; }
+    .score-val { font-size: 1.35rem; font-weight: 800; color: ${scoreAccent}; line-height: 1; }
+    .score-max { font-size: 0.75rem; color: var(--text-muted); }
+    .meter-track { height: 9px; border-radius: 999px; background: #1e2636; overflow: hidden; margin-bottom: 0.75rem; }
+    .meter-fill { height: 100%; border-radius: 999px; background: ${scoreAccent}; }
     .cat-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.9rem 1.25rem;
-      margin-bottom: 1rem;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-top: 0.9rem;
     }
-    .cat-head { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 0.35rem; }
-    .bar-track { height: 8px; border-radius: 999px; background: #1e2636; overflow: hidden; }
-    .bar-fill { height: 100%; border-radius: 999px; }
-    .highlights-list { padding-left: 1.2rem; font-size: 0.9rem; color: var(--text); }
-    .highlights-list li { margin-bottom: 0.25rem; }
+    .cat-chip {
+      background: var(--card-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.65rem 0.8rem;
+    }
+    .cat-chip-name { font-size: 0.73rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+    .cat-chip-val { font-size: 0.96rem; font-weight: 700; margin-top: 0.15rem; }
+    .highlights-list { padding-left: 1.2rem; margin-top: 0.85rem; font-size: 0.89rem; color: var(--text); }
+    .highlights-list li { margin-bottom: 0.2rem; }
     .muted-note { color: var(--text-muted); font-size: 0.86rem; }
 
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 0.9rem;
-      margin-bottom: 1.25rem;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.15rem;
     }
     .stat-card {
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 1rem;
+      padding: 0.95rem;
       text-align: center;
     }
-    .stat-num { font-size: 1.75rem; font-weight: 700; }
-    .stat-label { font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 0.2rem; }
+    .stat-num { font-size: 1.7rem; font-weight: 700; }
+    .stat-label { font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 0.18rem; }
 
     .section {
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 1.4rem;
-      margin-bottom: 1.25rem;
+      padding: 1.35rem;
+      margin-bottom: 1.15rem;
       page-break-inside: avoid;
     }
     .section-head {
@@ -392,25 +385,26 @@ export function generateHtmlReport(report) {
       align-items: center;
       flex-wrap: wrap;
       gap: 0.5rem;
-      margin-bottom: 1rem;
+      margin-bottom: 0.9rem;
     }
-    .section h2 { font-size: 1.15rem; font-weight: 600; }
+    .section h2 { font-size: 1.1rem; font-weight: 600; }
     .stack { display: flex; flex-direction: column; gap: 0.75rem; }
     .alert-card {
       border-radius: 10px;
       padding: 1rem 1.15rem;
       border: 1px solid var(--border);
+      border-left-width: 4px;
     }
     .alert-danger { background: var(--danger-bg); border-color: var(--danger); }
     .alert-warning { background: var(--warning-bg); border-color: var(--warning); }
-    .alert-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }
-    .meta-grid { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; margin-top: 0.55rem; font-size: 0.88rem; }
-    .fix-tip { margin-top: 0.5rem; font-size: 0.86rem; color: #cbd5e1; }
+    .alert-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.45rem; }
+    .meta-grid { display: flex; flex-wrap: wrap; gap: 0.7rem 1.4rem; margin-top: 0.5rem; font-size: 0.86rem; }
+    .fix-tip { margin-top: 0.45rem; font-size: 0.85rem; color: #cbd5e1; }
 
-    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.89rem; }
     th, td { padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--text-muted); font-weight: 600; background: var(--card-elev); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
-    .empty-cell { text-align: center; color: var(--text-muted); padding: 1.25rem; }
+    th { color: var(--text-muted); font-weight: 600; background: var(--card-elev); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .empty-cell { text-align: center; color: var(--text-muted); padding: 1.2rem; }
 
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -418,15 +412,15 @@ export function generateHtmlReport(report) {
       border: 1px solid rgba(148, 163, 184, 0.16);
       padding: 0.12rem 0.38rem;
       border-radius: 5px;
-      font-size: 0.84em;
+      font-size: 0.83em;
       color: #7dd3fc;
       word-break: break-word;
     }
     .badge {
       display: inline-block;
-      padding: 0.25rem 0.65rem;
+      padding: 0.24rem 0.65rem;
       border-radius: 9999px;
-      font-size: 0.73rem;
+      font-size: 0.72rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.03em;
@@ -435,20 +429,19 @@ export function generateHtmlReport(report) {
     .badge-warning { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning); }
     .badge-danger { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
     .badge-info { background: rgba(56, 189, 248, 0.14); color: var(--info); border: 1px solid var(--info); }
-    .conf-tag { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+    .conf-tag { font-size: 0.74rem; font-weight: 700; text-transform: uppercase; }
     .conf-high { color: var(--success); }
     .conf-medium { color: var(--warning); }
     .conf-low { color: var(--danger); }
-    .method-tag { background: rgba(255,255,255,0.08); padding: 0.15rem 0.45rem; border-radius: 5px; font-size: 0.78rem; }
+    .method-tag { background: rgba(255,255,255,0.08); padding: 0.14rem 0.44rem; border-radius: 5px; font-size: 0.77rem; }
 
     @media (max-width: 760px) {
-      .profile-grid { grid-template-columns: 1fr; }
-      .cat-grid { grid-template-columns: 1fr; }
+      .cat-grid, .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .target-meta { align-items: flex-start; }
     }
     @media print {
       body { background: #ffffff; color: #0f172a; padding: 0; }
-      header, .score-card, .breakdown-card, .stat-card, .section { background: #ffffff; border-color: #cbd5e1; }
+      header, .profile-panel, .cat-chip, .stat-card, .section { background: #ffffff; border-color: #cbd5e1; }
       th { background: #f1f5f9; color: #334155; }
       code { background: #f1f5f9; color: #0369a1; border-color: #cbd5e1; }
       .muted-note, .brand-sub, .stat-label { color: #475569; }
@@ -465,6 +458,7 @@ export function generateHtmlReport(report) {
       <div class="target-meta">
         <div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div>
         <div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div>
+        <div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div>
       </div>
     </header>
 
@@ -476,22 +470,22 @@ export function generateHtmlReport(report) {
       ${statusBadge}
     </div>
 
-    <div class="profile-grid">
-      <div class="score-card">
-        <div class="score-ring">
-          <div class="score-val">${profile.score}</div>
-          <div class="score-max">/ 100 RISK</div>
+    <section class="profile-panel">
+      <div class="profile-top">
+        <div class="profile-title-wrap">
+          <h2 style="font-size:1.08rem;">Security Profile Breakdown</h2>
+          <span class="badge ${profile.score >= 75 ? 'badge-danger' : profile.score >= 25 ? 'badge-warning' : 'badge-success'}">${escapeHtml(profile.riskLabel)}</span>
         </div>
-        <div class="score-grade">${escapeHtml(profile.riskLabel)}</div>
-        <div class="muted-note" style="margin-top:0.25rem;">Security Grade: <strong>${escapeHtml(profile.grade)}</strong></div>
+        <div class="score-pill">
+          <span class="score-val">${profile.score}</span>
+          <span class="score-max">/ 100 RISK (${escapeHtml(profile.grade)})</span>
+        </div>
       </div>
-      <div class="breakdown-card">
-        <h2 style="font-size:1.05rem; margin-bottom:0.85rem;">Security Profile Breakdown</h2>
-        <div class="cat-grid">${categoryBarsHtml}</div>
-        ${highlightsHtml}
-        ${vendorNotice}
-      </div>
-    </div>
+      <div class="meter-track"><div class="meter-fill" style="width:${profile.score}%;"></div></div>
+      <div class="cat-grid">${categoryCardsHtml}</div>
+      ${highlightsHtml}
+      ${vendorNotice}
+    </section>
 
     <div class="stats-grid">
       <div class="stat-card">

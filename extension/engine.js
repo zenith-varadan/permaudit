@@ -928,7 +928,6 @@
   const HIGH_RISK_APIS = new Set(['cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy', 'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger']);
 
   function computeSecurityProfile({
-    declaredPermissions = [],
     hostPermissions = [],
     findings = [],
     hostFindings = [],
@@ -938,88 +937,98 @@
     unresolvedAccesses = [],
   }) {
     const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    const catStatus = (pct) => (pct === 0 ? 'clean' : pct < 30 ? 'low' : pct < 60 ? 'moderate' : pct < 85 ? 'high' : 'critical');
     const highlights = [];
 
-    let permPoints = 0;
     const unused = findings.filter(f => f.label === 'potentially-unused');
     const undeclared = findings.filter(f => f.label === 'detected-usage-not-declared');
     const uncertain = findings.filter(f => f.label === 'uncertain');
-    const highRiskDecl = declaredPermissions.filter(p => HIGH_RISK_APIS.has(p));
+    let permPoints = 0;
+    let permTag = 'Clean';
 
     if (undeclared.length > 0) {
-      permPoints += Math.min(25, undeclared.length * 15);
+      permPoints += clamp(25 + (undeclared.length - 1) * 15, 0, 45);
+      permTag = `${undeclared.length} Undeclared`;
       highlights.push(`${undeclared.length} permission(s) used in code without manifest declaration`);
     }
     if (unused.length > 0) {
-      permPoints += Math.min(18, unused.length * 8);
+      permPoints += clamp(unused.length * 10, 0, 25);
+      if (permTag === 'Clean') permTag = `${unused.length} Unused`;
       highlights.push(`${unused.length} declared permission(s) have no matching code usage`);
     }
     if (uncertain.length > 0 || parseErrors.length > 0 || unresolvedAccesses.length > 0) {
-      permPoints += Math.min(12, Math.max(1, uncertain.length) * 6);
-      highlights.push('Dynamic lookups or parse errors leave some permission checks uncertain');
+      permPoints += 15;
+      if (permTag === 'Clean') permTag = 'Uncertain';
+      highlights.push('Dynamic property access or parse errors leave some checks incomplete');
     }
-    if (highRiskDecl.length > 0 && unused.length === 0 && undeclared.length === 0) {
-      permPoints += Math.min(10, highRiskDecl.length * 3);
-    }
-    permPoints = clamp(permPoints, 0, 35);
+    permPoints = clamp(permPoints, 0, 45);
+    const permPct = clamp(Math.round((permPoints / 45) * 100), 0, 100);
 
-    let hostPoints = 0;
     const broadHosts = hostFindings.filter(h => h.type === 'broad-host');
     const broadCs = hostFindings.filter(h => h.type === 'broad-content-script');
     const broadExt = hostFindings.filter(h => h.type === 'broad-externally-connectable' || h.type === 'broad-web-accessible');
     const wildcards = hostFindings.filter(h => h.type === 'wildcard-domain');
+    const broadCount = broadHosts.length + broadCs.length + broadExt.length + wildcards.length;
 
-    if (broadHosts.length > 0) {
-      hostPoints += 15;
-      highlights.push(`Broad host permission declared (${broadHosts.map(h => h.declared).join(', ')})`);
+    let hostPoints = 0;
+    let hostTag = 'Clean';
+    if (broadCount > 0) {
+      hostPoints = clamp(18 + (broadCount - 1) * 10, 0, 30);
+      hostTag = broadCs.length > 0 || broadHosts.length > 0 ? 'All Sites' : 'Broad Wildcard';
+      if (broadHosts.length > 0) highlights.push(`Broad host permission declared (${broadHosts.map(h => h.declared).join(', ')})`);
+      if (broadCs.length > 0) highlights.push(`Content script runs on broad match pattern (${broadCs[0].declared})`);
+    } else if (hostPermissions.some(h => h === '<all_urls>' || h === '*://*/*')) {
+      hostPoints = 18;
+      hostTag = 'All Sites';
     }
-    if (broadCs.length > 0) {
-      hostPoints += 12;
-      highlights.push(`Content script injects into broad websites (${broadCs[0].declared})`);
-    }
-    if (broadExt.length > 0) hostPoints += 8;
-    if (wildcards.length > 0) hostPoints += Math.min(10, wildcards.length * 5);
-    if (hostPoints === 0 && hostPermissions.some(h => h === '<all_urls>' || h === '*://*/*')) hostPoints += 15;
-    hostPoints = clamp(hostPoints, 0, 25);
+    const hostPct = clamp(Math.round((hostPoints / 30) * 100), 0, 100);
 
-    let exfilPoints = 0;
     const crossExfil = exfiltrationRisks.filter(r => r.scope === 'cross-file');
     const intraExfil = exfiltrationRisks.filter(r => r.scope !== 'cross-file');
-    if (intraExfil.length > 0) {
-      exfilPoints += Math.min(40, 35 + (intraExfil.length - 1) * 5);
-      highlights.unshift(`Sensitive API reads co-occur with network requests in ${intraExfil.length} script(s)`);
-    }
+    let exfilPoints = 0;
+    let exfilTag = 'None';
     if (crossExfil.length > 0) {
-      exfilPoints += Math.min(40, 38 + (crossExfil.length - 1) * 2);
-      highlights.unshift('Cross-file data flow links sensitive API access to outbound network calls');
+      exfilPoints = clamp(75 + (crossExfil.length - 1) * 5, 0, 90);
+      exfilTag = 'Cross-File Leak';
+      highlights.unshift('Cross-file data flow links sensitive API reads to an outbound network sink');
+    } else if (intraExfil.length > 0) {
+      exfilPoints = clamp(65 + (intraExfil.length - 1) * 5, 0, 80);
+      exfilTag = `${intraExfil.length} Leak Risk`;
+      highlights.unshift(`Sensitive API access co-occurs with outbound network requests in ${intraExfil.length} script(s)`);
     }
-    exfilPoints = clamp(exfilPoints, 0, 40);
+    const exfilPct = clamp(Math.round((exfilPoints / 80) * 100), 0, 100);
 
-    let injPoints = 0;
     const critInj = injectionRisks.filter(r => r.severity === 'critical');
     const highInj = injectionRisks.filter(r => r.severity === 'high');
     const medInj = injectionRisks.filter(r => r.severity === 'medium');
+    let injPoints = 0;
+    let injTag = 'None';
     if (critInj.length > 0) {
-      injPoints += Math.min(35, critInj.length * 25);
-      highlights.unshift(`${critInj.length} critical code/remote-script injection risk(s) detected (${critInj[0].sink})`);
+      injPoints += clamp(60 + (critInj.length - 1) * 10, 0, 85);
+      injTag = `${critInj.length} Critical Sink`;
+      highlights.unshift(`${critInj.length} critical code/remote-script injection risk(s) found (${critInj[0].sink})`);
     }
     if (highInj.length > 0) {
-      injPoints += Math.min(20, highInj.length * 10);
+      injPoints += clamp(highInj.length * 22, 0, 45);
+      if (injTag === 'None') injTag = `${highInj.length} XSS Sink`;
       if (critInj.length === 0) highlights.push(`${highInj.length} DOM/timer injection sink(s) detected (${highInj[0].sink})`);
     }
-    if (medInj.length > 0) injPoints += Math.min(10, medInj.length * 4);
-    injPoints = clamp(injPoints, 0, 35);
+    if (medInj.length > 0) {
+      injPoints += clamp(medInj.length * 8, 0, 20);
+      if (injTag === 'None') injTag = `${medInj.length} Caution`;
+    }
+    injPoints = clamp(injPoints, 0, 85);
+    const injPct = clamp(Math.round((injPoints / 85) * 100), 0, 100);
 
     const score = clamp(permPoints + hostPoints + exfilPoints + injPoints, 0, 100);
     const grade = score === 0 ? 'Safe' : score < 25 ? 'Low' : score < 50 ? 'Moderate' : score < 75 ? 'High' : 'Critical';
     const riskLabel = score === 0 ? 'SAFE' : score < 25 ? 'LOW RISK' : score < 50 ? 'MODERATE RISK' : score < 75 ? 'HIGH RISK' : 'CRITICAL';
-    const catStatus = (pts) => (pts === 0 ? 'clean' : pts < 15 ? 'low' : pts < 30 ? 'moderate' : 'high');
 
-    let summary = 'No permission bloat, injection sinks, or exfiltration indicators found.';
-    if (score >= 75) summary = 'Critical risks detected: likely sensitive data exfiltration or dangerous code injection.';
-    else if (score >= 50) summary = 'High risk profile: review broad permissions, outbound network flows, and injection sinks carefully.';
-    else if (score >= 25) summary = 'Moderate risk profile: some over-privileged access, host scope, or unsafe patterns should be tightened.';
-    else if (score > 0) summary = 'Low risk profile: minor permission, host, or code hardening improvements recommended.';
+    let summary = 'Clean audit: no permission bloat, toxic injection sinks, or exfiltration indicators found.';
+    if (score >= 75) summary = 'Critical risk: multiple severe issues such as sensitive data exfiltration and code injection detected.';
+    else if (score >= 50) summary = 'High risk: sensitive data leak patterns or dangerous code injection sinks detected.';
+    else if (score >= 25) summary = 'Moderate risk: undeclared permissions, broad site access, or DOM injection sinks should be tightened.';
+    else if (score > 0) summary = 'Low risk: minor unused permissions or hardening improvements recommended.';
 
     return {
       score,
@@ -1027,10 +1036,10 @@
       riskLabel,
       summary,
       categories: {
-        permissions: { score: clamp(Math.round((permPoints / 35) * 100), 0, 100), points: permPoints, maxPoints: 35, status: catStatus(permPoints) },
-        hostAccess: { score: clamp(Math.round((hostPoints / 25) * 100), 0, 100), points: hostPoints, maxPoints: 25, status: catStatus(hostPoints) },
-        exfiltration: { score: clamp(Math.round((exfilPoints / 40) * 100), 0, 100), points: exfilPoints, maxPoints: 40, status: catStatus(exfilPoints) },
-        injection: { score: clamp(Math.round((injPoints / 35) * 100), 0, 100), points: injPoints, maxPoints: 35, status: catStatus(injPoints) },
+        permissions: { score: permPct, points: permPoints, maxPoints: 45, status: catStatus(permPct), tag: permTag },
+        hostAccess: { score: hostPct, points: hostPoints, maxPoints: 30, status: catStatus(hostPct), tag: hostTag },
+        exfiltration: { score: exfilPct, points: exfilPoints, maxPoints: 80, status: catStatus(exfilPct), tag: exfilTag },
+        injection: { score: injPct, points: injPoints, maxPoints: 85, status: catStatus(injPct), tag: injTag },
       },
       highlights: [...new Set(highlights)].slice(0, 5),
     };

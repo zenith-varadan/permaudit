@@ -20,6 +20,7 @@ TECH_BIBLE.md
 # Test output & screenshots
 screenshot*.png
 audit-report.html
+audit-report.pdf
 
 # Logs
 npm-debug.log*
