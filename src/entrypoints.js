@@ -129,6 +129,7 @@ export function discoverEntrypoints(manifest, fileContents, parseFn) {
   const seenHtml = new Set();
   const reachableJs = new Set();
   const missingEntryPoints = [];
+  const astCache = new Map();
 
   function enqueueJs(rawPath, sourceLabel) {
     const path = normalizeExtPath(rawPath);
@@ -205,12 +206,17 @@ export function discoverEntrypoints(manifest, fileContents, parseFn) {
     }
   }
 
-  // 4. BFS walk through static JS imports / executeScript / Worker loads
+  // 4. BFS walk through static JS imports / executeScript / Worker loads (caching parsed ASTs for Pass 1)
   while (queue.length > 0) {
     const jsPath = queue.shift();
     const content = fileContents.get(jsPath);
     if (!content || !parseFn) continue;
-    const { ast } = parseFn(content, jsPath);
+    let parsed = astCache.get(jsPath);
+    if (!parsed) {
+      parsed = parseFn(content, jsPath);
+      astCache.set(jsPath, parsed);
+    }
+    const { ast } = parsed;
     if (!ast) continue;
     const loads = extractJsScriptLoads(ast, jsPath);
     for (const target of loads) {
@@ -231,5 +237,6 @@ export function discoverEntrypoints(manifest, fileContents, parseFn) {
     reachableFiles: reachableJs,
     unreferencedFiles,
     missingEntryPoints,
+    astCache,
   };
 }

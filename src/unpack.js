@@ -135,23 +135,33 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
 
   let actualTotalBytes = Buffer.byteLength(manifestText, 'utf8');
   const files = [];
+  const BATCH_SIZE = 16;
 
-  for (const { entry, relPath } of targetEntries) {
-    const content = await entry.async('string');
-    const byteLen = Buffer.byteLength(content, 'utf8');
-    actualTotalBytes += byteLen;
+  for (let i = 0; i < targetEntries.length; i += BATCH_SIZE) {
+    const batch = targetEntries.slice(i, i + BATCH_SIZE);
+    const decodedBatch = await Promise.all(
+      batch.map(async ({ entry, relPath }) => ({
+        relPath,
+        content: await entry.async('string'),
+      }))
+    );
 
-    if (actualTotalBytes > limits.MAX_TOTAL_BYTES) {
-      throw new Error(
-        `Archive exceeds maximum uncompressed size limit (${Math.round(limits.MAX_TOTAL_BYTES / (1024 * 1024))} MB).`
-      );
+    for (const { relPath, content } of decodedBatch) {
+      const byteLen = Buffer.byteLength(content, 'utf8');
+      actualTotalBytes += byteLen;
+
+      if (actualTotalBytes > limits.MAX_TOTAL_BYTES) {
+        throw new Error(
+          `Archive exceeds maximum uncompressed size limit (${Math.round(limits.MAX_TOTAL_BYTES / (1024 * 1024))} MB).`
+        );
+      }
+      if (/\.(js|mjs)$/i.test(relPath) && byteLen > limits.MAX_FILE_BYTES) {
+        throw new Error(
+          `File '${relPath}' exceeds maximum per-file limit (${Math.round(limits.MAX_FILE_BYTES / (1024 * 1024))} MB).`
+        );
+      }
+      files.push({ name: relPath, content });
     }
-    if (/\.(js|mjs)$/i.test(relPath) && byteLen > limits.MAX_FILE_BYTES) {
-      throw new Error(
-        `File '${relPath}' exceeds maximum per-file limit (${Math.round(limits.MAX_FILE_BYTES / (1024 * 1024))} MB).`
-      );
-    }
-    files.push({ name: relPath, content });
   }
 
   return {

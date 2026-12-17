@@ -509,6 +509,7 @@ document.addEventListener('DOMContentLoaded', () => {
       storeUrl: target.storePageUrl,
     };
 
+    const fetchStart = performance.now();
     try {
       if (target.store === 'amo') {
         setStoreLoading(true, `Querying Firefox Add-ons metadata for '${target.id}'...`);
@@ -556,10 +557,11 @@ document.addEventListener('DOMContentLoaded', () => {
         storeMeta,
       });
 
+      const fetchMs = Math.round(performance.now() - fetchStart);
       const permCount = (storeReport.declaredPermissions || []).length + (storeReport.hostPermissions || []).length;
       const jsCount = storeReport.unpackStats ? storeReport.unpackStats.extractedFiles : storeReport.filesScanned || 0;
       const fmt = storeReport.packageFormat ? ` (.${storeReport.packageFormat})` : '';
-      setStoreLoading(false, `Audited ${storeReport.fixtureId}${fmt}: ${jsCount} file(s), ${permCount} permission(s) in ${storeReport.analysisMs || 0} ms.`);
+      setStoreLoading(false, `Audited ${storeReport.fixtureId}${fmt}: ${jsCount} file(s), ${permCount} permission(s) — fetch ${fetchMs} ms, audit ${storeReport.analysisMs || 0} ms.`);
       renderResults(storeReport);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);

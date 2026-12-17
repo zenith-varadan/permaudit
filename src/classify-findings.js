@@ -95,6 +95,17 @@ export function classifyFindings(
     if (contextHints.geolocation) {
       contextualSupported.set('geolocation', 'Contextual usage detected: navigator.geolocation usage found.');
     }
+    if (contextHints.storageUsed) {
+      contextualSupported.set('storage', 'Contextual usage detected: browser.storage.* calls support declared storage permission.');
+    }
+    if (contextHints.activeTabUsed) {
+      contextualSupported.set('activeTab', 'Contextual usage detected: active-tab scripting, capture, or query APIs align with activeTab permission.');
+    }
+    if (contextHints.declarativeNetRequestRules) {
+      contextualSupported.set('declarativeNetRequest', 'Manifest declares static declarative_net_request rule_resources.');
+      contextualSupported.set('declarativeNetRequestWithHostAccess', 'Manifest declares static declarative_net_request rule_resources.');
+      contextualSupported.set('declarativeNetRequestFeedback', 'Manifest declares static declarative_net_request rule_resources.');
+    }
   }
 
   const findings = [];
@@ -121,7 +132,7 @@ export function classifyFindings(
         label: 'supported-by-detected-usage',
         description: contextualSupported.get(perm),
         evidence: enrichedApis
-          .filter(a => a.namespacePath?.endsWith(`.${perm}`) || a.namespacePath?.endsWith('.webRequest'))
+          .filter(a => a.namespacePath?.endsWith(`.${perm}`) || a.namespacePath?.endsWith('.webRequest') || (perm === 'activeTab' && (a.namespacePath?.endsWith('.scripting') || a.namespacePath?.endsWith('.tabs'))))
           .slice(0, 5)
           .map(evidenceSummary),
       });
@@ -166,7 +177,16 @@ export function classifyFindings(
   }
 
   // Contextual undeclared permissions (e.g. webRequestBlocking used without declaring it)
+  // Note: storage, activeTab, and declarativeNetRequestWithHostAccess are only asserted when declared above.
+  const ONLY_WHEN_DECLARED = new Set([
+    'storage',
+    'activeTab',
+    'declarativeNetRequest',
+    'declarativeNetRequestWithHostAccess',
+    'declarativeNetRequestFeedback',
+  ]);
   for (const [perm, reason] of contextualSupported) {
+    if (ONLY_WHEN_DECLARED.has(perm)) continue;
     if (!declaredPermissions.includes(perm) && !detectedPermissions.has(perm)) {
       findings.push({
         permission: perm,

@@ -33,6 +33,11 @@ import { classifyFindings } from './classify-findings.js';
 import { computeSecurityProfile } from './risk-scorer.js';
 import { buildReport } from './report-json.js';
 
+const API_OR_CONTEXT_HINT_RE = /\b(?:browser|chrome|clipboard|geolocation|execCommand)\b|tab/i;
+const SINK_HINT_RE = /\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/;
+const HOST_HINT_RE = /\b(?:fetch|open|sendBeacon|WebSocket|EventSource|URL)\b/;
+const INJECTION_HINT_RE = /\b(?:eval|Function|setTimeout|setInterval|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|write|writeln|postMessage|executeScript)\b/;
+
 function collectExtensionFiles(rootDir, currentDir = rootDir, acc = []) {
   for (const entry of readdirSync(currentDir)) {
     if (entry === 'node_modules' || entry === '.git') continue;
@@ -89,6 +94,7 @@ export function analyzeExtensionPackage({
   let entryPoints = [];
   let unreferencedFiles = [];
   let reachableSet = null;
+  let astCache = new Map();
 
   if (!sourceFiles || sourceFiles.length === 0) {
     const allRelFiles = Array.from(fileContents.keys()).sort();
@@ -96,6 +102,7 @@ export function analyzeExtensionPackage({
     entryPoints = discovery.entryPoints;
     unreferencedFiles = discovery.unreferencedFiles;
     reachableSet = discovery.reachableFiles;
+    astCache = discovery.astCache || new Map();
     sourceFiles = allRelFiles.filter(f => /\.(js|mjs)$/i.test(f));
     htmlFiles = allRelFiles.filter(f => /\.(html|htm)$/i.test(f));
   }
@@ -141,17 +148,39 @@ export function analyzeExtensionPackage({
       continue;
     }
 
-    const { ast, error } = parseSource(source, relPath);
+    // Reuse AST from entrypoint discovery when available to avoid double parsing
+    const cachedParse = astCache.get(normPath);
+    const { ast, error } = cachedParse || parseSource(source, relPath);
     if (error) {
       allParseErrors.push(error);
       continue;
     }
 
-    const { aliasMap, destructuredMap, constStringMap } = resolveAliases(ast);
-    const usage = extractApiUsage(ast, relPath, aliasMap, destructuredMap, constStringMap);
-    const sinks = extractNetworkSinks(ast, relPath);
-    const injectionRisks = extractInjectionRisks(ast, relPath);
-    const hostEv = extractHostEvidence(ast, relPath, constStringMap);
+    const mightImportOrRequire = source.includes('import') || source.includes('require');
+    const mayHaveApisOrHints = mightImportOrRequire || API_OR_CONTEXT_HINT_RE.test(source);
+    const { aliasMap, destructuredMap, constStringMap } = mayHaveApisOrHints
+      ? resolveAliases(ast)
+      : { aliasMap: new Map(), destructuredMap: new Map(), constStringMap: new Map() };
+    const usage = mayHaveApisOrHints
+      ? extractApiUsage(ast, relPath, aliasMap, destructuredMap, constStringMap)
+      : {
+          detectedApis: [],
+          unresolvedAccesses: [],
+          contextHints: {
+            tabsSensitiveRead: false,
+            webRequestBlocking: false,
+            clipboardRead: false,
+            clipboardWrite: false,
+            geolocation: false,
+            storageUsed: false,
+            activeTabUsed: false,
+          },
+        };
+    const sinks = SINK_HINT_RE.test(source) ? extractNetworkSinks(ast, relPath) : [];
+    const injectionRisks = INJECTION_HINT_RE.test(source) ? extractInjectionRisks(ast, relPath) : [];
+    const hostEv = HOST_HINT_RE.test(source)
+      ? extractHostEvidence(ast, relPath, constStringMap)
+      : { urls: [], hasDynamicUrls: false };
 
     allInjectionRisks.push(...injectionRisks);
     allHostUrls.push(...hostEv.urls);
@@ -160,6 +189,8 @@ export function analyzeExtensionPackage({
     parsedRecords.push({
       file: normPath,
       displayFile: displayNames.get(normPath) || relPath,
+      source,
+      mightImportOrRequire,
       ast,
       aliasMap,
       destructuredMap,
@@ -173,6 +204,7 @@ export function analyzeExtensionPackage({
   const exportIndex = buildModuleExportIndex(
     parsedRecords.map(r => ({
       file: r.file,
+      source: r.source,
       ast: r.ast,
       aliasMap: r.aliasMap,
       destructuredMap: r.destructuredMap,
@@ -190,11 +222,16 @@ export function analyzeExtensionPackage({
     clipboardRead: false,
     clipboardWrite: false,
     geolocation: false,
+    storageUsed: false,
+    activeTabUsed: false,
+    declarativeNetRequestRules: Boolean(manifest.declarative_net_request?.rule_resources?.length),
   };
   const crossFileSummaries = [];
 
   for (const rec of parsedRecords) {
-    const cross = resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet);
+    const cross = rec.mightImportOrRequire
+      ? resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet)
+      : { importedAliases: new Map(), importedDestructured: new Map(), importedSensitiveHelpers: [], importedSinkHelpers: [] };
     let finalUsage = rec.usage;
 
     if (cross.importedAliases.size > 0 || cross.importedDestructured.size > 0) {

@@ -8,13 +8,15 @@
 
 import * as walk from 'acorn-walk';
 import { resolveRelativePath } from './entrypoints.js';
+import { isSensitiveSource } from './detect-exfiltration.js';
 
-const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
-const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d)/;
+const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?|codemirror|pako|marked|prism(?:js)?|highlight(?:\.pack)?|dexie|dompurify|vue|lucide|lz-string)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
+const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d|CodeMirror|pako\b|Marked\b|PrismJS|Dexie\.js|DOMPurify|Vue\.js)/i;
+const BROWSER_API_TOKEN_RE = /\b(?:browser|chrome)\s*(?:\.|\[)/;
 
 /**
  * Determine whether a file is an unmistakable large vendor bundle safe to skip for speed.
- * Unknown minified code is NEVER skipped so attackers cannot hide behind minification.
+ * Unknown minified code or any vendor bundle referencing browser/chrome APIs is NEVER skipped.
  * @param {string} filename
  * @param {string} source
  * @returns {{ skip: boolean, reason: string|null, bytes: number }}
@@ -24,9 +26,9 @@ export function classifyVendorBundle(filename, source) {
   if (bytes < 100_000) {
     return { skip: false, reason: null, bytes };
   }
-  const head = source.slice(0, 1200);
-  if (VENDOR_FILENAME_RE.test(filename) && VENDOR_BANNER_RE.test(head)) {
-    return { skip: true, reason: 'Matched known large vendor library (>=100 KB)', bytes };
+  const head = source.slice(0, 1500);
+  if (VENDOR_FILENAME_RE.test(filename) && VENDOR_BANNER_RE.test(head) && !BROWSER_API_TOKEN_RE.test(source)) {
+    return { skip: true, reason: 'Matched verified large vendor library (>=100 KB, zero extension APIs)', bytes };
   }
   return { skip: false, reason: null, bytes };
 }
@@ -61,15 +63,7 @@ function summarizeBlockSignals(node, detectedApis, sinks) {
 }
 
 function isSensitiveApiPath(apiPath) {
-  return (
-    typeof apiPath === 'string' &&
-    (apiPath.startsWith('browser.cookies') ||
-      apiPath.startsWith('chrome.cookies') ||
-      apiPath.startsWith('browser.history') ||
-      apiPath.startsWith('chrome.history') ||
-      apiPath.startsWith('browser.storage') ||
-      apiPath.startsWith('chrome.storage'))
-  );
+  return isSensitiveSource(apiPath);
 }
 
 /**
@@ -84,7 +78,7 @@ export function buildModuleExportIndex(fileRecords) {
     const namedExports = new Map();
     let defaultExport = null;
 
-    if (!rec.ast) {
+    if (!rec.ast || (typeof rec.source === 'string' && !rec.source.includes('export'))) {
       index.set(rec.file, { namedExports, defaultExport });
       continue;
     }

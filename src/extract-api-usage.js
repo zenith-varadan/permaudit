@@ -58,6 +58,8 @@ export function extractApiUsage(
     clipboardRead: false,
     clipboardWrite: false,
     geolocation: false,
+    storageUsed: false,
+    activeTabUsed: false,
   };
 
   function resolveChain(node) {
@@ -183,6 +185,12 @@ export function extractApiUsage(
       const dotCount = (result.apiPath.match(/\./g) || []).length;
       if (dotCount < 1) return;
 
+      if (result.namespacePath && result.namespacePath.endsWith('.storage')) {
+        contextHints.storageUsed = true;
+      } else if (result.namespacePath && result.namespacePath.endsWith('.scripting')) {
+        contextHints.activeTabUsed = true;
+      }
+
       detectedApis.push({
         file: filename,
         line: node.loc.start.line,
@@ -217,13 +225,27 @@ export function extractApiUsage(
       // Contextual checks on API calls
       const chain = callee.type === 'MemberExpression' ? resolveChain(callee) : null;
       if (chain && !chain.unresolved) {
+        if (chain.namespacePath && chain.namespacePath.endsWith('.scripting')) {
+          contextHints.activeTabUsed = true;
+        }
         if (chain.apiPath.endsWith('.tabs.captureVisibleTab')) {
           contextHints.tabsSensitiveRead = true;
+          contextHints.activeTabUsed = true;
         }
-        if (chain.apiPath.endsWith('.tabs.query') && node.arguments[0]?.type === 'ObjectExpression') {
-          for (const prop of node.arguments[0].properties) {
-            if (prop.type === 'Property' && prop.key.type === 'Identifier' && SENSITIVE_TAB_PROPS.has(prop.key.name)) {
-              contextHints.tabsSensitiveRead = true;
+        if (
+          chain.apiPath.endsWith('.tabs.executeScript') ||
+          chain.apiPath.endsWith('.tabs.insertCSS') ||
+          chain.apiPath.endsWith('.tabs.removeCSS')
+        ) {
+          contextHints.activeTabUsed = true;
+        }
+        if (chain.apiPath.endsWith('.tabs.query')) {
+          contextHints.activeTabUsed = true;
+          if (node.arguments[0]?.type === 'ObjectExpression') {
+            for (const prop of node.arguments[0].properties) {
+              if (prop.type === 'Property' && prop.key.type === 'Identifier' && SENSITIVE_TAB_PROPS.has(prop.key.name)) {
+                contextHints.tabsSensitiveRead = true;
+              }
             }
           }
         }

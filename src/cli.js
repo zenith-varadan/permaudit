@@ -52,11 +52,16 @@ if (!storeTarget && !targetPath) {
 }
 
 let report;
+const timing = {};
 try {
   if (storeTarget) {
     console.error(`[Public Store] Fetching ${storeTarget} ...`);
     const fetched = await fetchPublicExtension(storeTarget);
+    timing.fetchMs = fetched.timing?.fetchMs;
+    const unpackStart = performance.now();
     const unpacked = await unpackArchive(fetched.buffer);
+    timing.unpackMs = Math.round(performance.now() - unpackStart);
+    const analyzeStart = performance.now();
     report = analyzeExtensionPackage({
       manifest: unpacked.manifest,
       files: unpacked.files,
@@ -64,20 +69,27 @@ try {
       packageFormat: unpacked.stats.packageFormat,
       storeMeta: fetched.storeMeta,
     });
+    timing.analysisMs = Math.round(performance.now() - analyzeStart);
   } else {
     const absTarget = resolve(targetPath);
     const st = statSync(absTarget);
     if (st.isFile()) {
+      const unpackStart = performance.now();
       const buf = readFileSync(absTarget);
       const unpacked = await unpackArchive(buf);
+      timing.unpackMs = Math.round(performance.now() - unpackStart);
+      const analyzeStart = performance.now();
       report = analyzeExtensionPackage({
         manifest: unpacked.manifest,
         files: unpacked.files,
         fixtureId: unpacked.manifest.name || targetPath,
         packageFormat: unpacked.stats.packageFormat,
       });
+      timing.analysisMs = Math.round(performance.now() - analyzeStart);
     } else {
+      const analyzeStart = performance.now();
       report = analyzeFixture(absTarget);
+      timing.analysisMs = Math.round(performance.now() - analyzeStart);
     }
   }
 } catch (err) {
@@ -125,6 +137,11 @@ console.error(`Injection risks:    ${report.injectionRisks?.length || 0}`);
 console.error(`Parse errors:       ${report.parseErrors.length}`);
 console.error(`Unresolved accesses:${report.unresolvedAccesses.length}`);
 console.error(`Analysis complete:  ${report.analysisCompleteness}`);
+const timingParts = [];
+if (timing.fetchMs !== undefined) timingParts.push(`fetch ${timing.fetchMs}ms`);
+if (timing.unpackMs !== undefined) timingParts.push(`unpack ${timing.unpackMs}ms`);
+if (timing.analysisMs !== undefined) timingParts.push(`analysis ${timing.analysisMs}ms`);
+if (timingParts.length > 0) console.error(`Timing:             ${timingParts.join(', ')}`);
 console.error('');
 console.error('Findings:');
 for (const f of report.findings) {

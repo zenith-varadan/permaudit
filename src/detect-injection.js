@@ -6,8 +6,9 @@
 
 import * as walk from 'acorn-walk';
 
+const GLOBAL_EVAL_WRAPPERS = new Set(['window', 'self', 'globalThis']);
 const DOM_HTML_PROP_SINKS = new Set(['innerHTML', 'outerHTML']);
-const DOM_HTML_METHOD_SINKS = new Set(['insertAdjacentHTML']);
+const DOM_HTML_METHOD_SINKS = new Set(['insertAdjacentHTML', 'createContextualFragment']);
 const DOC_WRITE_METHODS = new Set(['write', 'writeln']);
 const TIMER_FUNCS = new Set(['setTimeout', 'setInterval']);
 
@@ -124,6 +125,25 @@ export function extractInjectionRisks(ast, filename) {
       if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
         const propName = callee.property.name;
 
+        // 1b. window.eval(...) / globalThis.eval(...)
+        if (
+          callee.object.type === 'Identifier' &&
+          GLOBAL_EVAL_WRAPPERS.has(callee.object.name) &&
+          propName === 'eval'
+        ) {
+          risks.push(makeFinding({
+            type: 'eval-call',
+            severity: 'critical',
+            file: filename,
+            line,
+            column,
+            sink: `${callee.object.name}.eval()`,
+            description: `${callee.object.name}.eval() executes runtime strings as JavaScript.`,
+            remediation: 'Replace eval() with structured JSON parsing or static handlers.',
+          }));
+          return;
+        }
+
         // 4. document.write(...) / document.writeln(...)
         if (callee.object.type === 'Identifier' && callee.object.name === 'document' && DOC_WRITE_METHODS.has(propName)) {
           risks.push(makeFinding({
@@ -139,7 +159,7 @@ export function extractInjectionRisks(ast, filename) {
           return;
         }
 
-        // 5. el.insertAdjacentHTML(...)
+        // 5. el.insertAdjacentHTML(...) / range.createContextualFragment(...)
         if (DOM_HTML_METHOD_SINKS.has(propName)) {
           risks.push(makeFinding({
             type: 'dom-xss-sink',
@@ -147,8 +167,8 @@ export function extractInjectionRisks(ast, filename) {
             file: filename,
             line,
             column,
-            sink: 'insertAdjacentHTML()',
-            description: 'insertAdjacentHTML() parses raw HTML strings into the DOM and risks XSS if input is untrusted.',
+            sink: `${propName}()`,
+            description: `${propName}() parses raw HTML strings into the DOM and risks XSS if input is untrusted.`,
             remediation: 'Build nodes with document.createElement() and textContent.',
           }));
           return;

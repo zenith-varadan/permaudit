@@ -143,7 +143,7 @@
     }
   }
 
-  function resolveApiInit(node, aliasMap) {
+  function resolveApiInit(node, aliasMap, getterMap = null) {
     if (!node) return null;
     if (node.type === 'Identifier') {
       if (BROWSER_ROOTS.has(node.name)) return node.name;
@@ -154,27 +154,30 @@
       if (node.object.type === 'Identifier' && GLOBAL_WRAPPERS.has(node.object.name) && BROWSER_ROOTS.has(node.property.name)) {
         return node.property.name;
       }
-      const objRoot = resolveApiInit(node.object, aliasMap);
-      if (objRoot && BROWSER_ROOTS.has(objRoot)) return `${objRoot}.${node.property.name}`;
+      const objRoot = resolveApiInit(node.object, aliasMap, getterMap);
+      if (objRoot) return `${objRoot}.${node.property.name}`;
     }
     if (node.type === 'LogicalExpression' && (node.operator === '||' || node.operator === '??')) {
-      return resolveApiInit(node.left, aliasMap) || resolveApiInit(node.right, aliasMap);
+      return resolveApiInit(node.left, aliasMap, getterMap) || resolveApiInit(node.right, aliasMap, getterMap);
     }
     if (node.type === 'ConditionalExpression') {
-      return resolveApiInit(node.consequent, aliasMap) || resolveApiInit(node.alternate, aliasMap);
+      return resolveApiInit(node.consequent, aliasMap, getterMap) || resolveApiInit(node.alternate, aliasMap, getterMap);
     }
     if (node.type === 'CallExpression' && (node.callee.type === 'FunctionExpression' || node.callee.type === 'ArrowFunctionExpression')) {
       if (node.callee.expression && node.callee.body) {
-        return resolveApiInit(node.callee.body, aliasMap);
+        return resolveApiInit(node.callee.body, aliasMap, getterMap);
       }
       if (node.callee.body && node.callee.body.type === 'BlockStatement') {
         for (const stmt of node.callee.body.body) {
           if (stmt.type === 'ReturnStatement' && stmt.argument) {
-            const ret = resolveApiInit(stmt.argument, aliasMap);
+            const ret = resolveApiInit(stmt.argument, aliasMap, getterMap);
             if (ret) return ret;
           }
         }
       }
+    }
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && getterMap && getterMap.has(node.callee.name)) {
+      return getterMap.get(node.callee.name);
     }
     return null;
   }
@@ -183,6 +186,7 @@
     const aliasMap = new Map();
     const destructuredMap = new Map();
     const constStringMap = new Map();
+    const getterMap = new Map();
 
     function bindResolved(name, resolvedRoot) {
       if (!name || !resolvedRoot) return;
@@ -191,6 +195,18 @@
     }
 
     getWalk().simple(ast, {
+      FunctionDeclaration(node) {
+        if (!node.id || !node.body || !node.body.body) return;
+        for (const stmt of node.body.body) {
+          if (stmt.type === 'ReturnStatement' && stmt.argument) {
+            const res = resolveApiInit(stmt.argument, aliasMap, getterMap);
+            if (res) {
+              getterMap.set(node.id.name, res);
+              break;
+            }
+          }
+        }
+      },
       VariableDeclaration(node) {
         for (const declarator of node.declarations) {
           if (!declarator.init) continue;
@@ -198,7 +214,23 @@
           const id = declarator.id;
 
           if (id.type === 'Identifier') {
-            const resolvedRoot = resolveApiInit(init, aliasMap);
+            if (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') {
+              if (init.expression && init.body) {
+                const res = resolveApiInit(init.body, aliasMap, getterMap);
+                if (res) getterMap.set(id.name, res);
+              } else if (init.body && init.body.type === 'BlockStatement') {
+                for (const stmt of init.body.body) {
+                  if (stmt.type === 'ReturnStatement' && stmt.argument) {
+                    const res = resolveApiInit(stmt.argument, aliasMap, getterMap);
+                    if (res) {
+                      getterMap.set(id.name, res);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            const resolvedRoot = resolveApiInit(init, aliasMap, getterMap);
             if (resolvedRoot) {
               bindResolved(id.name, resolvedRoot);
               continue;
@@ -211,7 +243,7 @@
           }
 
           if (id.type === 'ObjectPattern') {
-            const resolvedBase = resolveApiInit(init, aliasMap);
+            const resolvedBase = resolveApiInit(init, aliasMap, getterMap);
             if (!resolvedBase) continue;
             for (const prop of id.properties) {
               if (prop.type !== 'Property' || prop.key.type !== 'Identifier') continue;
@@ -224,7 +256,7 @@
       },
       AssignmentExpression(node) {
         if (node.left.type !== 'Identifier') return;
-        const resolvedRoot = resolveApiInit(node.right, aliasMap);
+        const resolvedRoot = resolveApiInit(node.right, aliasMap, getterMap);
         if (resolvedRoot) bindResolved(node.left.name, resolvedRoot);
       },
     });
@@ -241,6 +273,8 @@
       clipboardRead: false,
       clipboardWrite: false,
       geolocation: false,
+      storageUsed: false,
+      activeTabUsed: false,
     };
 
     function resolveChain(node) {
@@ -362,6 +396,12 @@
         const dotCount = (result.apiPath.match(/\./g) || []).length;
         if (dotCount < 1) return;
 
+        if (result.namespacePath && result.namespacePath.endsWith('.storage')) {
+          contextHints.storageUsed = true;
+        } else if (result.namespacePath && result.namespacePath.endsWith('.scripting')) {
+          contextHints.activeTabUsed = true;
+        }
+
         detectedApis.push({
           file: filename,
           line: node.loc.start.line,
@@ -394,11 +434,21 @@
 
         const chain = callee.type === 'MemberExpression' ? resolveChain(callee) : null;
         if (chain && !chain.unresolved) {
-          if (chain.apiPath.endsWith('.tabs.captureVisibleTab')) contextHints.tabsSensitiveRead = true;
-          if (chain.apiPath.endsWith('.tabs.query') && node.arguments[0] && node.arguments[0].type === 'ObjectExpression') {
-            for (const prop of node.arguments[0].properties) {
-              if (prop.type === 'Property' && prop.key.type === 'Identifier' && SENSITIVE_TAB_PROPS.has(prop.key.name)) {
-                contextHints.tabsSensitiveRead = true;
+          if (chain.namespacePath && chain.namespacePath.endsWith('.scripting')) contextHints.activeTabUsed = true;
+          if (chain.apiPath.endsWith('.tabs.captureVisibleTab')) {
+            contextHints.tabsSensitiveRead = true;
+            contextHints.activeTabUsed = true;
+          }
+          if (chain.apiPath.endsWith('.tabs.executeScript') || chain.apiPath.endsWith('.tabs.insertCSS') || chain.apiPath.endsWith('.tabs.removeCSS')) {
+            contextHints.activeTabUsed = true;
+          }
+          if (chain.apiPath.endsWith('.tabs.query')) {
+            contextHints.activeTabUsed = true;
+            if (node.arguments[0] && node.arguments[0].type === 'ObjectExpression') {
+              for (const prop of node.arguments[0].properties) {
+                if (prop.type === 'Property' && prop.key.type === 'Identifier' && SENSITIVE_TAB_PROPS.has(prop.key.name)) {
+                  contextHints.tabsSensitiveRead = true;
+                }
               }
             }
           }
@@ -657,11 +707,16 @@
   }
 
   const DOM_HTML_PROP_SINKS = new Set(['innerHTML', 'outerHTML']);
-  const DOM_HTML_METHOD_SINKS = new Set(['insertAdjacentHTML']);
+  const DOM_HTML_METHOD_SINKS = new Set(['insertAdjacentHTML', 'createContextualFragment']);
   const DOC_WRITE_METHODS = new Set(['write', 'writeln']);
   const TIMER_FUNCS = new Set(['setTimeout', 'setInterval']);
-  const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
-  const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d)/;
+  const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?|codemirror|pako|marked|prism(?:js)?|highlight(?:\.pack)?|dexie|dompurify|vue|lucide|lz-string)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
+  const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d|CodeMirror|pako\b|Marked\b|PrismJS|Dexie\.js|DOMPurify|Vue\.js)/i;
+  const BROWSER_API_TOKEN_RE = /\b(?:browser|chrome)\s*(?:\.|\[)/;
+  const API_OR_CONTEXT_HINT_RE = /\b(?:browser|chrome|clipboard|geolocation|execCommand)\b|tab/i;
+  const SINK_HINT_RE = /\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\b/;
+  const HOST_HINT_RE = /\b(?:fetch|open|sendBeacon|WebSocket|EventSource|URL)\b/;
+  const INJECTION_HINT_RE = /\b(?:eval|Function|setTimeout|setInterval|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|write|writeln|postMessage|executeScript)\b/;
 
   function isEmptyStringLiteral(node) {
     if (!node) return false;
@@ -720,12 +775,16 @@
         }
         if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
           const propName = callee.property.name;
+          if (callee.object.type === 'Identifier' && GLOBAL_WRAPPERS.has(callee.object.name) && propName === 'eval') {
+            pushRisk({ type: 'eval-call', severity: 'critical', line, column, sink: `${callee.object.name}.eval()`, description: `${callee.object.name}.eval() executes runtime strings as JavaScript.`, remediation: 'Replace eval() with structured JSON parsing or static handlers.' });
+            return;
+          }
           if (callee.object.type === 'Identifier' && callee.object.name === 'document' && DOC_WRITE_METHODS.has(propName)) {
             pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `document.${propName}()`, description: `document.${propName}() writes raw HTML directly to the document, creating XSS injection risk.`, remediation: 'Use DOM element creation (createElement + textContent) instead.' });
             return;
           }
           if (DOM_HTML_METHOD_SINKS.has(propName)) {
-            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: 'insertAdjacentHTML()', description: 'insertAdjacentHTML() parses raw HTML strings into the DOM and risks XSS if input is untrusted.', remediation: 'Build nodes with document.createElement() and textContent.' });
+            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `${propName}()`, description: `${propName}() parses raw HTML strings into the DOM and risks XSS if input is untrusted.`, remediation: 'Build nodes with document.createElement() and textContent.' });
             return;
           }
           if (propName === 'postMessage' && node.arguments.length >= 2 && node.arguments[1].type === 'Literal' && node.arguments[1].value === '*') {
@@ -781,9 +840,9 @@
   function classifyVendorBundle(filename, source) {
     const bytes = typeof source === 'string' ? source.length : 0;
     if (bytes < 100000) return { skip: false, reason: null, bytes };
-    const head = source.slice(0, 1200);
-    if (VENDOR_FILENAME_RE.test(filename) && VENDOR_BANNER_RE.test(head)) {
-      return { skip: true, reason: 'Matched known large vendor library (>=100 KB)', bytes };
+    const head = source.slice(0, 1500);
+    if (VENDOR_FILENAME_RE.test(filename) && VENDOR_BANNER_RE.test(head) && !BROWSER_API_TOKEN_RE.test(source)) {
+      return { skip: true, reason: 'Matched verified large vendor library (>=100 KB, zero extension APIs)', bytes };
     }
     return { skip: false, reason: null, bytes };
   }
@@ -815,7 +874,7 @@
     for (const rec of fileRecords) {
       const namedExports = new Map();
       let defaultExport = null;
-      if (!rec.ast) {
+      if (!rec.ast || (typeof rec.content === 'string' && !rec.content.includes('export'))) {
         index.set(rec.file, { namedExports, defaultExport });
         continue;
       }
@@ -1202,6 +1261,13 @@
       if (contextHints.clipboardRead) contextualSupported.set('clipboardRead', 'Contextual usage detected: clipboard read.');
       if (contextHints.clipboardWrite) contextualSupported.set('clipboardWrite', 'Contextual usage detected: clipboard write.');
       if (contextHints.geolocation) contextualSupported.set('geolocation', 'Contextual usage detected: navigator.geolocation.');
+      if (contextHints.storageUsed) contextualSupported.set('storage', 'Contextual usage detected: browser.storage.* calls support declared storage permission.');
+      if (contextHints.activeTabUsed) contextualSupported.set('activeTab', 'Contextual usage detected: active-tab scripting, capture, or query APIs align with activeTab permission.');
+      if (contextHints.declarativeNetRequestRules) {
+        contextualSupported.set('declarativeNetRequest', 'Manifest declares static declarative_net_request rule_resources.');
+        contextualSupported.set('declarativeNetRequestWithHostAccess', 'Manifest declares static declarative_net_request rule_resources.');
+        contextualSupported.set('declarativeNetRequestFeedback', 'Manifest declares static declarative_net_request rule_resources.');
+      }
     }
 
     const findings = [];
@@ -1226,7 +1292,7 @@
           permission: perm,
           label: 'supported-by-detected-usage',
           description: contextualSupported.get(perm),
-          evidence: enrichedApis.filter(a => a.namespacePath?.endsWith(`.${perm}`) || a.namespacePath?.endsWith('.webRequest')).slice(0, 5),
+          evidence: enrichedApis.filter(a => a.namespacePath?.endsWith(`.${perm}`) || a.namespacePath?.endsWith('.webRequest') || (perm === 'activeTab' && (a.namespacePath?.endsWith('.scripting') || a.namespacePath?.endsWith('.tabs')))).slice(0, 5),
         });
       } else if (hasParseErrors || hasUnresolved) {
         findings.push({
@@ -1259,7 +1325,9 @@
       }
     }
 
+    const ONLY_WHEN_DECLARED = new Set(['storage', 'activeTab', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'declarativeNetRequestFeedback']);
     for (const [perm, reason] of contextualSupported) {
+      if (ONLY_WHEN_DECLARED.has(perm)) continue;
       if (!declaredPermissions.includes(perm) && !detectedPermissions.has(perm)) {
         findings.push({
           permission: perm,
@@ -1364,6 +1432,7 @@
     const queue = [];
     const seenHtml = new Set();
     const reachableJs = new Set();
+    const astCache = new Map();
 
     const enqueueJs = (rawPath, sourceLabel) => {
       const path = normalizeExtPath(rawPath);
@@ -1409,7 +1478,12 @@
 
     while (queue.length > 0) {
       const jsPath = queue.shift();
-      const { ast } = parseSource(fileContents.get(jsPath), jsPath);
+      let parsed = astCache.get(jsPath);
+      if (!parsed) {
+        parsed = parseSource(fileContents.get(jsPath), jsPath);
+        astCache.set(jsPath, parsed);
+      }
+      const { ast } = parsed;
       if (!ast) continue;
       for (const target of extractJsScriptLoads(ast, jsPath)) {
         if (fileContents.has(target) && !reachableJs.has(target)) {
@@ -1424,6 +1498,7 @@
       entryPoints,
       reachableFiles: reachableJs,
       unreferencedFiles: allJsFiles.filter(p => !reachableJs.has(p)),
+      astCache,
     };
   }
 
@@ -1450,30 +1525,42 @@
     const knownFileSet = new Set(jsFiles.map(f => normalizeExtPath(f.name)));
 
     for (const file of jsFiles) {
-      const vendorCheck = classifyVendorBundle(file.name, file.content || '');
+      const source = file.content || '';
+      const normPath = normalizeExtPath(file.name);
+      const vendorCheck = classifyVendorBundle(file.name, source);
       if (vendorCheck.skip) {
         skippedVendorFiles.push({ file: file.name, bytes: vendorCheck.bytes, reason: vendorCheck.reason });
         continue;
       }
 
-      const { ast, error } = parseSource(file.content, file.name);
+      const cachedParse = discovery.astCache ? discovery.astCache.get(normPath) : null;
+      const { ast, error } = cachedParse || parseSource(source, file.name);
       if (error) {
         allParseErrors.push(error);
         continue;
       }
 
-      const { aliasMap, destructuredMap, constStringMap } = resolveAliases(ast);
-      const usage = extractApiUsage(ast, file.name, aliasMap, destructuredMap, constStringMap);
-      const sinks = extractNetworkSinks(ast, file.name);
-      allInjectionRisks.push(...extractInjectionRisks(ast, file.name));
-      const hostEv = extractHostEvidence(ast, file.name, constStringMap);
+      const mightImportOrRequire = source.includes('import') || source.includes('require');
+      const mayHaveApisOrHints = mightImportOrRequire || API_OR_CONTEXT_HINT_RE.test(source);
+      const { aliasMap, destructuredMap, constStringMap } = mayHaveApisOrHints
+        ? resolveAliases(ast)
+        : { aliasMap: new Map(), destructuredMap: new Map(), constStringMap: new Map() };
+      const usage = mayHaveApisOrHints
+        ? extractApiUsage(ast, file.name, aliasMap, destructuredMap, constStringMap)
+        : { detectedApis: [], unresolvedAccesses: [], contextHints: { tabsSensitiveRead: false, webRequestBlocking: false, clipboardRead: false, clipboardWrite: false, geolocation: false, storageUsed: false, activeTabUsed: false } };
+      const sinks = SINK_HINT_RE.test(source) ? extractNetworkSinks(ast, file.name) : [];
+      if (INJECTION_HINT_RE.test(source)) {
+        allInjectionRisks.push(...extractInjectionRisks(ast, file.name));
+      }
+      const hostEv = HOST_HINT_RE.test(source) ? extractHostEvidence(ast, file.name, constStringMap) : { urls: [], hasDynamicUrls: false };
       allHostUrls.push(...hostEv.urls);
       if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
 
       parsedRecords.push({
-        file: normalizeExtPath(file.name),
+        file: normPath,
         displayFile: file.name,
-        content: file.content || '',
+        content: source,
+        mightImportOrRequire,
         ast,
         aliasMap,
         destructuredMap,
@@ -1486,6 +1573,7 @@
     const exportIndex = buildModuleExportIndex(
       parsedRecords.map(r => ({
         file: r.file,
+        content: r.content,
         ast: r.ast,
         aliasMap: r.aliasMap,
         destructuredMap: r.destructuredMap,
@@ -1503,11 +1591,16 @@
       clipboardRead: false,
       clipboardWrite: false,
       geolocation: false,
+      storageUsed: false,
+      activeTabUsed: false,
+      declarativeNetRequestRules: Boolean(manifest.declarative_net_request && Array.isArray(manifest.declarative_net_request.rule_resources) && manifest.declarative_net_request.rule_resources.length > 0),
     };
     const crossFileSummaries = [];
 
     for (const rec of parsedRecords) {
-      const cross = resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet);
+      const cross = rec.mightImportOrRequire
+        ? resolveCrossFileBindings(rec.ast, rec.file, exportIndex, knownFileSet)
+        : { importedAliases: new Map(), importedDestructured: new Map(), importedSensitiveHelpers: [], importedSinkHelpers: [] };
       let finalUsage = rec.usage;
 
       if (cross.importedAliases.size > 0 || cross.importedDestructured.size > 0) {
@@ -1766,19 +1859,28 @@
 
     let actualBytes = encoder.encode(manifestText).length;
     const files = [];
+    const BATCH_SIZE = 16;
 
-    for (const { entry, relPath } of targetEntries) {
-      const content = await entry.async('string');
-      const byteLen = encoder.encode(content).length;
-      actualBytes += byteLen;
+    for (let i = 0; i < targetEntries.length; i += BATCH_SIZE) {
+      const batch = targetEntries.slice(i, i + BATCH_SIZE);
+      const decodedBatch = await Promise.all(
+        batch.map(async ({ entry, relPath }) => ({
+          relPath,
+          content: await entry.async('string'),
+        }))
+      );
+      for (const { relPath, content } of decodedBatch) {
+        const byteLen = encoder.encode(content).length;
+        actualBytes += byteLen;
 
-      if (actualBytes > limits.MAX_TOTAL_BYTES) {
-        throw new Error(`Archive exceeds maximum uncompressed size limit (${Math.round(limits.MAX_TOTAL_BYTES / (1024 * 1024))} MB).`);
+        if (actualBytes > limits.MAX_TOTAL_BYTES) {
+          throw new Error(`Archive exceeds maximum uncompressed size limit (${Math.round(limits.MAX_TOTAL_BYTES / (1024 * 1024))} MB).`);
+        }
+        if (/\.(js|mjs)$/i.test(relPath) && byteLen > limits.MAX_FILE_BYTES) {
+          throw new Error(`File '${relPath}' exceeds maximum per-file limit (${Math.round(limits.MAX_FILE_BYTES / (1024 * 1024))} MB).`);
+        }
+        files.push({ name: relPath, content });
       }
-      if (/\.(js|mjs)$/i.test(relPath) && byteLen > limits.MAX_FILE_BYTES) {
-        throw new Error(`File '${relPath}' exceeds maximum per-file limit (${Math.round(limits.MAX_FILE_BYTES / (1024 * 1024))} MB).`);
-      }
-      files.push({ name: relPath, content });
     }
 
     return {
@@ -1794,7 +1896,7 @@
   }
 
   function buildCwsCrxUrl(id) {
-    return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
+    return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=134.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
   }
 
   function parsePublicExtensionTarget(rawInput) {

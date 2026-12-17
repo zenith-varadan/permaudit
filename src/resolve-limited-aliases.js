@@ -41,7 +41,7 @@ export function resolveStaticString(node, constStringMap) {
  * Resolve an expression to a canonical browser root ('browser' | 'chrome')
  * or a root.namespace ('browser.cookies') if possible.
  */
-function resolveApiInit(node, aliasMap) {
+function resolveApiInit(node, aliasMap, getterMap = null) {
   if (!node) return null;
 
   // `browser`, `chrome`, or chained alias `b`
@@ -51,25 +51,25 @@ function resolveApiInit(node, aliasMap) {
     return null;
   }
 
-  // `window.browser`, `self.chrome`, `globalThis.browser`, OR `browser.cookies` / `b.cookies`
+  // `window.browser`, `self.chrome`, `globalThis.browser`, OR `browser.cookies` / `browser.storage.local`
   if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
     if (node.object.type === 'Identifier' && GLOBAL_WRAPPERS.has(node.object.name)) {
       if (BROWSER_ROOTS.has(node.property.name)) return node.property.name;
     }
-    const objRoot = resolveApiInit(node.object, aliasMap);
-    if (objRoot && BROWSER_ROOTS.has(objRoot)) {
+    const objRoot = resolveApiInit(node.object, aliasMap, getterMap);
+    if (objRoot) {
       return `${objRoot}.${node.property.name}`;
     }
   }
 
   // `browser || chrome`, `browser ?? chrome`
   if (node.type === 'LogicalExpression' && (node.operator === '||' || node.operator === '??')) {
-    return resolveApiInit(node.left, aliasMap) || resolveApiInit(node.right, aliasMap);
+    return resolveApiInit(node.left, aliasMap, getterMap) || resolveApiInit(node.right, aliasMap, getterMap);
   }
 
   // `typeof browser !== 'undefined' ? browser : chrome`
   if (node.type === 'ConditionalExpression') {
-    return resolveApiInit(node.consequent, aliasMap) || resolveApiInit(node.alternate, aliasMap);
+    return resolveApiInit(node.consequent, aliasMap, getterMap) || resolveApiInit(node.alternate, aliasMap, getterMap);
   }
 
   // IIFE / arrow wrapper returning browser/chrome: `(() => browser || chrome)()`
@@ -78,16 +78,21 @@ function resolveApiInit(node, aliasMap) {
     (node.callee.type === 'FunctionExpression' || node.callee.type === 'ArrowFunctionExpression')
   ) {
     if (node.callee.expression && node.callee.body) {
-      return resolveApiInit(node.callee.body, aliasMap);
+      return resolveApiInit(node.callee.body, aliasMap, getterMap);
     }
     if (node.callee.body?.type === 'BlockStatement') {
       for (const stmt of node.callee.body.body) {
         if (stmt.type === 'ReturnStatement' && stmt.argument) {
-          const ret = resolveApiInit(stmt.argument, aliasMap);
+          const ret = resolveApiInit(stmt.argument, aliasMap, getterMap);
           if (ret) return ret;
         }
       }
     }
+  }
+
+  // Helper getter call: `const api = getBrowser();`
+  if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && getterMap && getterMap.has(node.callee.name)) {
+    return getterMap.get(node.callee.name);
   }
 
   return null;
@@ -105,6 +110,7 @@ export function resolveAliases(ast) {
   const aliasMap = new Map();
   const destructuredMap = new Map();
   const constStringMap = new Map();
+  const getterMap = new Map();
 
   function bindResolved(name, resolvedRoot) {
     if (!name || !resolvedRoot) return;
@@ -116,6 +122,19 @@ export function resolveAliases(ast) {
   }
 
   walk.simple(ast, {
+    FunctionDeclaration(node) {
+      if (!node.id || !node.body?.body) return;
+      for (const stmt of node.body.body) {
+        if (stmt.type === 'ReturnStatement' && stmt.argument) {
+          const resolved = resolveApiInit(stmt.argument, aliasMap, getterMap);
+          if (resolved) {
+            getterMap.set(node.id.name, resolved);
+            break;
+          }
+        }
+      }
+    },
+
     VariableDeclaration(node) {
       for (const declarator of node.declarations) {
         if (!declarator.init) continue;
@@ -124,7 +143,24 @@ export function resolveAliases(ast) {
         const id = declarator.id;
 
         if (id.type === 'Identifier') {
-          const resolvedRoot = resolveApiInit(init, aliasMap);
+          if (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') {
+            if (init.expression && init.body) {
+              const res = resolveApiInit(init.body, aliasMap, getterMap);
+              if (res) getterMap.set(id.name, res);
+            } else if (init.body?.type === 'BlockStatement') {
+              for (const stmt of init.body.body) {
+                if (stmt.type === 'ReturnStatement' && stmt.argument) {
+                  const res = resolveApiInit(stmt.argument, aliasMap, getterMap);
+                  if (res) {
+                    getterMap.set(id.name, res);
+                    break;
+                  }
+                }
+              }
+            }
+          }
+
+          const resolvedRoot = resolveApiInit(init, aliasMap, getterMap);
           if (resolvedRoot) {
             bindResolved(id.name, resolvedRoot);
             continue;
@@ -142,7 +178,7 @@ export function resolveAliases(ast) {
 
         // Pattern: `const { history } = browser;` or `const { getAll } = browser.cookies;`
         if (id.type === 'ObjectPattern') {
-          const resolvedBase = resolveApiInit(init, aliasMap);
+          const resolvedBase = resolveApiInit(init, aliasMap, getterMap);
           if (!resolvedBase) continue;
 
           for (const prop of id.properties) {
@@ -159,7 +195,7 @@ export function resolveAliases(ast) {
     // Pattern: `let api; api = typeof browser !== 'undefined' ? browser : chrome;`
     AssignmentExpression(node) {
       if (node.left.type !== 'Identifier') return;
-      const resolvedRoot = resolveApiInit(node.right, aliasMap);
+      const resolvedRoot = resolveApiInit(node.right, aliasMap, getterMap);
       if (resolvedRoot) {
         bindResolved(node.left.name, resolvedRoot);
       }

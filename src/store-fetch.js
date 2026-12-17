@@ -88,7 +88,7 @@ export function parsePublicExtensionTarget(rawInput) {
 }
 
 export function buildCwsCrxUrl(id) {
-  return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
+  return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=134.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
 }
 
 async function fetchWithCap(url, fetchImpl = fetch, acceptJson = false) {
@@ -132,6 +132,7 @@ async function fetchWithCap(url, fetchImpl = fetch, acceptJson = false) {
  * @param {Function} [fetchImpl]
  */
 export async function fetchPublicExtension(targetInput, fetchImpl = fetch) {
+  const fetchStart = performance.now();
   const target = parsePublicExtensionTarget(targetInput);
 
   if (target.store === 'amo') {
@@ -152,6 +153,7 @@ export async function fetchPublicExtension(targetInput, fetchImpl = fetch) {
     return {
       buffer,
       filename: `${target.id}.xpi`,
+      timing: { fetchMs: Math.round(performance.now() - fetchStart) },
       storeMeta: {
         store: 'Firefox Add-ons (AMO)',
         id: target.id,
@@ -167,6 +169,7 @@ export async function fetchPublicExtension(targetInput, fetchImpl = fetch) {
   return {
     buffer,
     filename: target.store === 'cws' ? `${target.id}.crx` : target.id,
+    timing: { fetchMs: Math.round(performance.now() - fetchStart) },
     storeMeta: {
       store: target.store === 'cws' ? 'Chrome Web Store' : 'Direct URL',
       id: target.id,
