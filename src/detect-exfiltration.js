@@ -20,7 +20,17 @@ const SENSITIVE_PREFIXES = [
   'chrome.history',
   'browser.storage',
   'chrome.storage',
+  'browser.bookmarks',
+  'chrome.bookmarks',
+  'browser.topSites',
+  'chrome.topSites',
+  'browser.identity.getAuthToken',
+  'chrome.identity.getAuthToken',
+  'browser.identity.getProfileUserInfo',
+  'chrome.identity.getProfileUserInfo',
 ];
+
+const GLOBAL_WRAPPERS = new Set(['window', 'self', 'globalThis']);
 
 /**
  * Check if an apiPath belongs to a sensitive namespace.
@@ -35,18 +45,39 @@ export function isSensitiveSource(apiPath) {
 }
 
 /**
- * Extract network sinks from an AST.
+ * Extract network sinks from an AST (including global wrappers & aliased fetch).
  * @param {object} ast       Acorn Program node
  * @param {string} filename  Display name
  * @returns {Array<{ sink: string, line: number, column: number }>}
  */
 export function extractNetworkSinks(ast, filename) {
   const sinks = [];
+  const fetchAliases = new Set(['fetch']);
 
   walk.simple(ast, {
-    // Sink 1: fetch(...)
+    VariableDeclarator(node) {
+      if (node.id.type !== 'Identifier' || !node.init) return;
+      const init = node.init;
+      if (init.type === 'Identifier' && fetchAliases.has(init.name)) {
+        fetchAliases.add(node.id.name);
+      } else if (
+        init.type === 'MemberExpression' &&
+        !init.computed &&
+        init.object.type === 'Identifier' &&
+        GLOBAL_WRAPPERS.has(init.object.name) &&
+        init.property.type === 'Identifier' &&
+        init.property.name === 'fetch'
+      ) {
+        fetchAliases.add(node.id.name);
+      }
+    },
+
+    // Sink 1 & 4: fetch(...), window.fetch(...), aliased f(...), navigator.sendBeacon(...)
     CallExpression(node) {
-      if (node.callee.type === 'Identifier' && node.callee.name === 'fetch') {
+      let callee = node.callee;
+      if (callee.type === 'ChainExpression') callee = callee.expression;
+
+      if (callee.type === 'Identifier' && fetchAliases.has(callee.name)) {
         sinks.push({
           sink: 'fetch',
           file: filename,
@@ -56,35 +87,62 @@ export function extractNetworkSinks(ast, filename) {
         return;
       }
 
-      // Sink 4: navigator.sendBeacon(...)
-      if (
-        node.callee.type === 'MemberExpression' &&
-        !node.callee.computed &&
-        node.callee.object.type === 'Identifier' &&
-        node.callee.object.name === 'navigator' &&
-        node.callee.property.type === 'Identifier' &&
-        node.callee.property.name === 'sendBeacon'
-      ) {
-        sinks.push({
-          sink: 'navigator.sendBeacon',
-          file: filename,
-          line: node.loc.start.line,
-          column: node.loc.start.column,
-        });
-      }
-    },
-
-    // Sinks 2 & 3: new XMLHttpRequest(), new WebSocket(...)
-    NewExpression(node) {
-      if (node.callee.type === 'Identifier') {
-        if (node.callee.name === 'XMLHttpRequest' || node.callee.name === 'WebSocket') {
+      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
+        if (
+          callee.object.type === 'Identifier' &&
+          GLOBAL_WRAPPERS.has(callee.object.name) &&
+          callee.property.name === 'fetch'
+        ) {
           sinks.push({
-            sink: node.callee.name,
+            sink: 'fetch',
+            file: filename,
+            line: node.loc.start.line,
+            column: node.loc.start.column,
+          });
+          return;
+        }
+
+        if (
+          callee.object.type === 'Identifier' &&
+          callee.object.name === 'navigator' &&
+          callee.property.name === 'sendBeacon'
+        ) {
+          sinks.push({
+            sink: 'navigator.sendBeacon',
             file: filename,
             line: node.loc.start.line,
             column: node.loc.start.column,
           });
         }
+      }
+    },
+
+    // Sinks 2 & 3: new XMLHttpRequest(), new WebSocket(...), new window.WebSocket(...)
+    NewExpression(node) {
+      let callee = node.callee;
+      if (callee.type === 'Identifier') {
+        if (callee.name === 'XMLHttpRequest' || callee.name === 'WebSocket') {
+          sinks.push({
+            sink: callee.name,
+            file: filename,
+            line: node.loc.start.line,
+            column: node.loc.start.column,
+          });
+        }
+      } else if (
+        callee.type === 'MemberExpression' &&
+        !callee.computed &&
+        callee.object.type === 'Identifier' &&
+        GLOBAL_WRAPPERS.has(callee.object.name) &&
+        callee.property.type === 'Identifier' &&
+        (callee.property.name === 'XMLHttpRequest' || callee.property.name === 'WebSocket')
+      ) {
+        sinks.push({
+          sink: callee.property.name,
+          file: filename,
+          line: node.loc.start.line,
+          column: node.loc.start.column,
+        });
       }
     },
   });

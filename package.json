@@ -1,14 +1,14 @@
 {
   "name": "permaudit-prototype",
-  "version": "1.1.0",
-  "description": "PermAudit static-analysis prototype — validates AST-based WebExtension permission auditing",
+  "version": "1.2.0",
+  "description": "PermAudit static-analysis WebExtension security auditor (permission audit, injection detection, cross-file exfiltration, and public store package inspection)",
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "analyze": "node src/cli.js",
-    "demo": "node src/cli.js fixtures/F-11-exfiltration --html",
+    "demo": "node src/cli.js fixtures/F-11-exfiltration --html --pdf",
     "demo:clean": "node src/cli.js fixtures/F-01-direct --html",
     "test": "node --test test/*.test.js",
     "test:ui": "node test/playwright-test.mjs",

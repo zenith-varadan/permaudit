@@ -1,6 +1,6 @@
 /**
  * analyze-fixture.js
- * Orchestrates the full PermAudit v1.1.0 static-analysis pipeline:
+ * Orchestrates the full PermAudit v1.2.0 static-analysis pipeline:
  *   1. Load manifest.json → declaredPermissions, hostPermissions, files list
  *   2. Fast-filter unmistakable large third-party vendor bundles (>100 KB)
  *   3. Pass 1: parse JS ASTs, extract intra-file aliases, API calls, sinks, host URLs, toxic injection sinks
@@ -48,23 +48,41 @@ function collectExtensionFiles(rootDir, currentDir = rootDir, acc = []) {
 }
 
 /**
- * @param {string} fixtureDir  Absolute path to the fixture directory.
- * @returns {object}  The deterministic analysis report object.
+ * Run PermAudit v1.2.0 static analysis in memory on an unpacked extension package or fixture.
+ * Never executes extension code.
+ *
+ * @param {object} params
+ * @param {object} params.manifest  Parsed manifest.json object
+ * @param {Array<{ name: string, content: string }>} [params.files]
+ * @param {Array<object>} [params.readErrors]
+ * @param {string} [params.fixtureId]
+ * @param {string|null} [params.packageFormat]
+ * @param {object|null} [params.storeMeta]
+ * @returns {object}  Deterministic analysis report object
  */
-export function analyzeFixture(fixtureDir) {
-  const fixtureAbsDir = resolve(fixtureDir);
-
-  // Step 1: Load manifest
-  const manifestPath = join(fixtureAbsDir, 'manifest.json');
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  } catch (err) {
-    throw new Error(`Failed to load manifest at ${manifestPath}: ${err.message}`);
+export function analyzeExtensionPackage({
+  manifest,
+  files = [],
+  readErrors = [],
+  fixtureId,
+  packageFormat = null,
+  storeMeta = null,
+}) {
+  if (!manifest || typeof manifest !== 'object') {
+    throw new Error('Missing or invalid manifest.json object.');
   }
 
-  const fixtureId = manifest.fixtureId || manifest.name || 'unknown';
+  const resolvedId = fixtureId || manifest.fixtureId || manifest.name || 'unknown';
   const { apiPermissions: declaredPermissions, hostPermissions } = splitManifestPermissions(manifest);
+
+  const fileContents = new Map();
+  const displayNames = new Map();
+  for (const f of files) {
+    if (!f || !f.name) continue;
+    const norm = normalizeExtPath(f.name);
+    fileContents.set(norm, typeof f.content === 'string' ? f.content : '');
+    if (!displayNames.has(norm)) displayNames.set(norm, f.name);
+  }
 
   let sourceFiles = manifest.files;
   let htmlFiles = [];
@@ -73,15 +91,7 @@ export function analyzeFixture(fixtureDir) {
   let reachableSet = null;
 
   if (!sourceFiles || sourceFiles.length === 0) {
-    const allRelFiles = collectExtensionFiles(fixtureAbsDir);
-    const fileContents = new Map();
-    for (const rel of allRelFiles) {
-      try {
-        fileContents.set(rel, readFileSync(join(fixtureAbsDir, rel), 'utf8'));
-      } catch {
-        // Handled during parse loop
-      }
-    }
+    const allRelFiles = Array.from(fileContents.keys()).sort();
     const discovery = discoverEntrypoints(manifest, fileContents, parseSource);
     entryPoints = discovery.entryPoints;
     unreferencedFiles = discovery.unreferencedFiles;
@@ -90,7 +100,7 @@ export function analyzeFixture(fixtureDir) {
     htmlFiles = allRelFiles.filter(f => /\.(html|htm)$/i.test(f));
   }
 
-  const allParseErrors = [];
+  const allParseErrors = [...readErrors];
   const skippedVendorFiles = [];
   const allInjectionRisks = [];
   const allHostUrls = [];
@@ -98,11 +108,9 @@ export function analyzeFixture(fixtureDir) {
 
   // Scan HTML files for remote/inline injection vectors
   for (const htmlRel of htmlFiles) {
-    try {
-      const htmlSrc = readFileSync(join(fixtureAbsDir, htmlRel), 'utf8');
-      allInjectionRisks.push(...extractHtmlInjectionRisks(htmlSrc, htmlRel));
-    } catch {
-      // Ignore unreadable HTML
+    const htmlSrc = fileContents.get(normalizeExtPath(htmlRel));
+    if (typeof htmlSrc === 'string') {
+      allInjectionRisks.push(...extractHtmlInjectionRisks(htmlSrc, displayNames.get(normalizeExtPath(htmlRel)) || htmlRel));
     }
   }
 
@@ -111,20 +119,18 @@ export function analyzeFixture(fixtureDir) {
   const knownFileSet = new Set(sourceFiles.map(normalizeExtPath));
 
   for (const relPath of sourceFiles) {
-    const absPath = join(fixtureAbsDir, relPath);
-    let source;
-    try {
-      source = readFileSync(absPath, 'utf8');
-    } catch (err) {
+    const normPath = normalizeExtPath(relPath);
+    if (!fileContents.has(normPath)) {
       allParseErrors.push({
         file: relPath,
-        message: `Could not read file: ${err.message}`,
+        message: `Could not read file: File missing from package`,
         line: null,
         column: null,
       });
       continue;
     }
 
+    const source = fileContents.get(normPath);
     const vendorCheck = classifyVendorBundle(relPath, source);
     if (vendorCheck.skip) {
       skippedVendorFiles.push({
@@ -152,8 +158,8 @@ export function analyzeFixture(fixtureDir) {
     if (hostEv.hasDynamicUrls) hasDynamicUrls = true;
 
     parsedRecords.push({
-      file: normalizeExtPath(relPath),
-      displayFile: relPath,
+      file: normPath,
+      displayFile: displayNames.get(normPath) || relPath,
       ast,
       aliasMap,
       destructuredMap,
@@ -275,7 +281,7 @@ export function analyzeFixture(fixtureDir) {
   const limitations = manifest.knownLimitations || [];
 
   return buildReport({
-    fixtureId,
+    fixtureId: resolvedId,
     declaredPermissions,
     hostPermissions,
     hostFindings,
@@ -288,9 +294,57 @@ export function analyzeFixture(fixtureDir) {
     exfiltrationRisks: allExfiltrationRisks,
     injectionRisks: allInjectionRisks,
     securityProfile,
+    packageFormat,
+    storeMeta,
     parseErrors: allParseErrors,
     unresolvedAccesses: allUnresolvedAccesses,
     analysisCompleteness,
     limitations,
+  });
+}
+
+/**
+ * @param {string} fixtureDir  Absolute path to the fixture or unpacked extension directory.
+ * @returns {object}  The deterministic analysis report object.
+ */
+export function analyzeFixture(fixtureDir) {
+  const fixtureAbsDir = resolve(fixtureDir);
+
+  // Step 1: Load manifest
+  const manifestPath = join(fixtureAbsDir, 'manifest.json');
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (err) {
+    throw new Error(`Failed to load manifest at ${manifestPath}: ${err.message}`);
+  }
+
+  const targetFiles =
+    Array.isArray(manifest.files) && manifest.files.length > 0
+      ? manifest.files
+      : collectExtensionFiles(fixtureAbsDir);
+
+  const files = [];
+  const readErrors = [];
+
+  for (const relPath of targetFiles) {
+    const absPath = join(fixtureAbsDir, relPath);
+    try {
+      files.push({ name: relPath, content: readFileSync(absPath, 'utf8') });
+    } catch (err) {
+      readErrors.push({
+        file: relPath,
+        message: `Could not read file: ${err.message}`,
+        line: null,
+        column: null,
+      });
+    }
+  }
+
+  return analyzeExtensionPackage({
+    manifest,
+    files,
+    readErrors,
+    fixtureId: manifest.fixtureId || manifest.name || 'unknown',
   });
 }

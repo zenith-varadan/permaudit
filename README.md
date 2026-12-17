@@ -3,9 +3,9 @@
 Offline, zero-permission Manifest V3 extension and Node.js static-analysis auditor for WebExtensions.  
 Parses extension manifests, HTML entry points, and JavaScript sources with Acorn AST analysis to verify declared permissions against code evidence, narrow broad host patterns, and flag potential data exfiltration.
 
-**Version:** 1.1.0  
+**Version:** 1.2.0  
 **Node.js requirement:** ≥ 20.0.0  
-**Safety guarantee:** 100% static analysis and 100% offline. Analyzed code is **never executed**, PermAudit requests **zero browser permissions**, and zero network requests are made.
+**Safety guarantee:** 100% static analysis. Analyzed code is **never executed**, PermAudit requests **zero required browser permissions** (only optional store-host access when you explicitly click **Fetch & Audit Public Package** in the Public Store tab), and local audits make zero network requests.
 
 ---
 
@@ -25,22 +25,24 @@ Parses extension manifests, HTML entry points, and JavaScript sources with Acorn
 
 ## Core Capabilities
 
-1. **In-Memory `.xpi` / `.zip` & Local Folder Auditing:**
-   - Drag and drop `.xpi` / `.zip` packages or select unpacked extension folders/files directly in the **Local folder** tab.
+1. **In-Memory `.xpi` / `.crx` / `.zip` & Local Folder Auditing:**
+   - Drag and drop `.xpi`, `.crx` (Chrome CRX2/CRX3), or `.zip` packages, or select unpacked extension folders/files directly in the **Local folder** tab.
    - Runs inside a dedicated Web Worker (`extension/analyzer.worker.js`) with a 60-second watchdog timeout and zip-bomb caps (max 20,000 entries, 100 MB uncompressed, 10 MB per JS file).
-2. **Permission Verification & Contextual Rules:**
-   - Flags `potentially-unused`, `supported-by-detected-usage`, `detected-usage-not-declared`, and `unmapped-api`.
+2. **Public Extension Store Analyzer (`Public Store` tab & `--store` CLI):**
+   - Inspect public **Firefox Add-ons (AMO)** URLs/slugs, **Chrome Web Store** URLs/32-character IDs, or direct `.xpi`/`.crx`/`.zip` package links without installing them.
+3. **Security Profile, Risk Scoring & Permission Verification:**
+   - Computes a transparent `0–100` risk score (`Safe`, `Low`, `Moderate`, `High`, `Critical`) across Permissions, Host Scope, Data Leak, and Injection.
+   - Flags `potentially-unused`, `supported-by-detected-usage`, `detected-usage-not-declared`, and `unmapped-api` across MV2/MV3 namespaces (`offscreen`, `sidePanel`, `tabGroups`, `userScripts`, `debugger`, `cookies`, `history`, etc.).
    - Applies contextual rules for `tabs` (reading `url`/`title`/`favIconUrl` or `captureVisibleTab`), `webRequestBlocking` (`'blocking'` flag), `clipboardRead`/`clipboardWrite`, `geolocation`, and `unlimitedStorage`/`background`.
-3. **Alias, Destructuring & Bundle Resilience:**
-   - Resolves namespace aliases (`const b = browser`), chained aliases (`const c = b`), conditional polyfills (`typeof browser !== 'undefined' ? browser : chrome`), global wrappers (`window.browser`, `globalThis.browser`), destructured namespaces/methods, optional chaining (`browser?.cookies`), and folded string constants (`browser['co' + 'okies']`).
-   - Flags dynamic lookups (`browser[ns][method]()`) honestly as `uncertain` instead of granting a false clean pass.
-4. **Host Permission Narrowing:**
-   - Separates MV2/MV3 API permissions from host patterns (`<all_urls>`, `*://*/*`, `host_permissions`).
-   - Suggests minimal domain patterns from static outbound URLs (`fetch`, `XHR`, `WebSocket`, `sendBeacon`, template prefixes) unless dynamic URLs prevent safe narrowing.
-5. **Malicious Exfiltration Co-Occurrence Detection:**
-   - Flags scripts where sensitive API reads (`cookies`, `history`, `storage`) co-occur with outbound network sinks (`fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`).
-6. **Offline Report Exports:**
-   - Export deterministic JSON and XSS-escaped standalone HTML reports directly from the UI or CLI.
+4. **Alias, Destructuring, Cross-File & Bundle Resilience:**
+   - Resolves namespace aliases (`const b = browser`), reassigned aliases (`let api; api = browser`), chained aliases, conditional/IIFE polyfills (`(() => browser || chrome)()`), global wrappers (`window.browser`, `globalThis.browser`), destructured namespaces/methods, optional chaining (`browser?.cookies`), folded string constants, and ES module / CommonJS cross-file exports.
+   - Fast-filters unmistakable large (>100 KB) third-party vendor libraries and flags dynamic lookups (`browser[ns][method]()`) honestly as `uncertain`.
+5. **Host Attack Surface & Toxic Injection Protection:**
+   - Separates MV2/MV3 API permissions from host patterns (`<all_urls>`, `host_permissions`), inspects `content_scripts`, `externally_connectable`, and `web_accessible_resources`, and narrows broad hosts safely from observed static URLs.
+   - Detects dangerous sinks: `eval()`, `new Function()`, string timers, DOM XSS (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`), `executeScript({ code })`, wildcard `postMessage('*')`, and remote/inline HTML `<script>` tags.
+6. **Malicious Exfiltration Co-Occurrence & Offline Reports:**
+   - Flags intra-file and cross-file/message-passing flows where sensitive API reads (`cookies`, `history`, `storage`, `bookmarks`, `topSites`, `identity`) connect to outbound network sinks (`fetch`, wrapped/aliased `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`).
+   - Export deterministic JSON, standalone HTML, and executive PDF 1.4 reports directly from the UI or CLI (`--html`, `--pdf`).
 
 ---
 
@@ -50,7 +52,7 @@ Parses extension manifests, HTML entry points, and JavaScript sources with Acorn
 # Install dependencies
 npm install
 
-# Run all 64 unit & integration tests
+# Run unit & integration tests
 npm test
 
 # Run Playwright browser UI end-to-end tests
@@ -59,11 +61,12 @@ npm run test:ui
 # Run the 36-fixture evaluation benchmark vs grep and Mozilla addons-linter
 npm run eval
 
-# Build distributable packages (dist/permaudit-1.1.0.zip and .xpi)
+# Build distributable packages (dist/permaudit-1.2.0.zip and .xpi)
 npm run package
 
-# Analyze a folder or fixture via CLI (add --html to generate audit-report.html)
-node src/cli.js fixtures/F-11-exfiltration --html
+# Analyze a folder, .xpi/.crx/.zip archive, or public store extension via CLI
+node src/cli.js fixtures/F-11-exfiltration --html --pdf
+node src/cli.js --store https://addons.mozilla.org/firefox/addon/ublock-origin/ --html --pdf
 ```
 
 ---
@@ -98,6 +101,6 @@ Benchmarked across 36 synthetic extensions (10 well-scoped, 12 over-privileged, 
 ├── data/                      # Documented API-to-permission map
 ├── fixtures/                  # 11 controlled baseline fixtures (F-01 to F-11)
 ├── eval/                      # 36-fixture corpus, runner, and metrics reports
-├── test/                      # 64 unit/integration tests + Playwright UI suite
+├── test/                      # Unit/integration tests + Playwright UI suite
 └── scripts/package.mjs        # Builds & self-verifies .zip and .xpi packages
 ```

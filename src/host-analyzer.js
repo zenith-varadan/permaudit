@@ -88,6 +88,8 @@ function extractUrlFromNode(node, constStringMap) {
 export function extractHostEvidence(ast, filename, constStringMap = new Map()) {
   const urls = [];
   let hasDynamicUrls = false;
+  const fetchAliases = new Set(['fetch']);
+  const GLOBAL_FETCH_WRAPPERS = new Set(['window', 'self', 'globalThis']);
 
   function recordUrlArg(argNode, apiName, line, column) {
     if (!argNode) return;
@@ -121,19 +123,41 @@ export function extractHostEvidence(ast, filename, constStringMap = new Map()) {
   }
 
   walk.simple(ast, {
+    VariableDeclarator(node) {
+      if (node.id.type !== 'Identifier' || !node.init) return;
+      const init = node.init;
+      if (init.type === 'Identifier' && fetchAliases.has(init.name)) {
+        fetchAliases.add(node.id.name);
+      } else if (
+        init.type === 'MemberExpression' &&
+        !init.computed &&
+        init.object.type === 'Identifier' &&
+        GLOBAL_FETCH_WRAPPERS.has(init.object.name) &&
+        init.property.type === 'Identifier' &&
+        init.property.name === 'fetch'
+      ) {
+        fetchAliases.add(node.id.name);
+      }
+    },
     CallExpression(node) {
       const callee = node.callee;
       const line = node.loc.start.line;
       const column = node.loc.start.column;
 
-      if (callee.type === 'Identifier' && callee.name === 'fetch') {
+      if (callee.type === 'Identifier' && fetchAliases.has(callee.name)) {
         recordUrlArg(node.arguments[0], 'fetch', line, column);
       } else if (
         callee.type === 'MemberExpression' &&
         !callee.computed &&
         callee.property.type === 'Identifier'
       ) {
-        if (callee.property.name === 'open' && node.arguments.length >= 2) {
+        if (
+          callee.object.type === 'Identifier' &&
+          (callee.object.name === 'window' || callee.object.name === 'self' || callee.object.name === 'globalThis') &&
+          callee.property.name === 'fetch'
+        ) {
+          recordUrlArg(node.arguments[0], 'fetch', line, column);
+        } else if (callee.property.name === 'open' && node.arguments.length >= 2) {
           // XMLHttpRequest.open(method, url)
           recordUrlArg(node.arguments[1], 'XMLHttpRequest.open', line, column);
         } else if (
@@ -149,6 +173,15 @@ export function extractHostEvidence(ast, filename, constStringMap = new Map()) {
       const callee = node.callee;
       if (callee.type === 'Identifier' && (callee.name === 'WebSocket' || callee.name === 'EventSource' || callee.name === 'URL')) {
         recordUrlArg(node.arguments[0], `new ${callee.name}`, node.loc.start.line, node.loc.start.column);
+      } else if (
+        callee.type === 'MemberExpression' &&
+        !callee.computed &&
+        callee.object.type === 'Identifier' &&
+        (callee.object.name === 'window' || callee.object.name === 'self' || callee.object.name === 'globalThis') &&
+        callee.property.type === 'Identifier' &&
+        (callee.property.name === 'WebSocket' || callee.property.name === 'EventSource')
+      ) {
+        recordUrlArg(node.arguments[0], `new ${callee.property.name}`, node.loc.start.line, node.loc.start.column);
       }
     },
   });

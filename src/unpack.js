@@ -1,6 +1,7 @@
 /**
  * unpack.js
- * Safe in-memory .xpi / .zip archive unpacker with resource limits (PRD FR-3):
+ * Safe in-memory .xpi / .zip / .crx archive unpacker with resource limits:
+ *   - Supports standard ZIP/XPI and Chrome CRX2/CRX3 binary packages
  *   - Max 20,000 entries
  *   - Max 100 MB total uncompressed size
  *   - Max 10 MB per JavaScript file
@@ -15,22 +16,70 @@ export const UNPACK_LIMITS = {
   MAX_FILE_BYTES: 10 * 1024 * 1024,   // 10 MB per JS file
 };
 
-/**
- * Normalize archive path (strip leading ./ or / and normalize slashes).
- */
 function cleanPath(name) {
   return String(name || '').replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
 /**
- * Unpack an .xpi or .zip buffer in memory and return { manifest, files, stats }.
+ * Extract the inner ZIP byte view from a .zip/.xpi or Chrome CRX2/CRX3 buffer.
+ * @param {ArrayBuffer|Uint8Array|Buffer} data
+ * @returns {{ zipBytes: Uint8Array, format: 'zip'|'crx2'|'crx3' }}
+ */
+export function unwrapArchiveBytes(data) {
+  const bytes =
+    data instanceof Uint8Array
+      ? data
+      : data instanceof ArrayBuffer
+        ? new Uint8Array(data)
+        : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+
+  if (bytes.byteLength < 4) {
+    throw new Error('Archive is empty or too small to be a valid extension package.');
+  }
+
+  // Check for Chrome CRX magic header "Cr24" (0x43 0x72 0x32 0x34)
+  if (bytes[0] === 0x43 && bytes[1] === 0x72 && bytes[2] === 0x32 && bytes[3] === 0x34) {
+    if (bytes.byteLength < 16) {
+      throw new Error('Truncated CRX package header.');
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const version = view.getUint32(4, true);
+    let zipOffset = 0;
+    let format = 'crx3';
+
+    if (version === 2) {
+      const pubKeyLen = view.getUint32(8, true);
+      const sigLen = view.getUint32(12, true);
+      zipOffset = 16 + pubKeyLen + sigLen;
+      format = 'crx2';
+    } else if (version === 3) {
+      const headerLen = view.getUint32(8, true);
+      zipOffset = 12 + headerLen;
+      format = 'crx3';
+    } else {
+      throw new Error(`Unsupported CRX format version (${version}). Expected CRX2 or CRX3.`);
+    }
+
+    if (zipOffset >= bytes.byteLength - 4 || bytes[zipOffset] !== 0x50 || bytes[zipOffset + 1] !== 0x4b) {
+      throw new Error('Invalid CRX archive: ZIP payload signature missing after CRX header.');
+    }
+
+    return { zipBytes: bytes.subarray(zipOffset), format };
+  }
+
+  return { zipBytes: bytes, format: 'zip' };
+}
+
+/**
+ * Unpack an .xpi, .crx, or .zip buffer in memory and return { manifest, files, stats }.
  * Throws a descriptive error if resource limits are exceeded or manifest.json is missing/invalid.
  *
  * @param {ArrayBuffer|Uint8Array|Buffer} data
  * @param {object} [limits]
  */
 export async function unpackArchive(data, limits = UNPACK_LIMITS) {
-  const zip = await JSZip.loadAsync(data);
+  const { zipBytes, format } = unwrapArchiveBytes(data);
+  const zip = await JSZip.loadAsync(zipBytes);
   const allEntries = Object.values(zip.files);
 
   if (allEntries.length > limits.MAX_ENTRIES) {
@@ -50,7 +99,6 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
 
     if (lower.includes('node_modules/') || lower.includes('.git/')) continue;
 
-    // Track uncompressed size safely where metadata exists, and enforce during read
     const metaSize = entry._data?.uncompressedSize;
     if (typeof metaSize === 'number' && metaSize > 0) {
       totalBytes += metaSize;
@@ -110,6 +158,7 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
     manifest,
     files,
     stats: {
+      packageFormat: format,
       totalEntries: allEntries.length,
       extractedFiles: files.length,
       uncompressedBytes: actualTotalBytes,

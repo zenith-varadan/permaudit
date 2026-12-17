@@ -333,12 +333,13 @@
         flex: 1;
       }
       .app-shell .tab-bar {
-        max-width: 680px;
+        max-width: 740px;
         margin-left: auto;
         margin-right: auto;
         margin-bottom: 20px;
       }
       #paneFolder .input-panel,
+      #paneStore .input-panel,
       #paneCustom .input-panel {
         max-width: 780px;
         margin: 8px auto 20px;
@@ -557,7 +558,7 @@
     .tab-bar {
       position: relative;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 4px;
       background: var(--surface);
       backdrop-filter: blur(20px);
@@ -591,13 +592,14 @@
       border: 1px solid transparent;
       color: var(--text-muted);
       font-family: var(--headline);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
-      letter-spacing: 0.02em;
-      padding: 8px 12px;
+      letter-spacing: 0.015em;
+      padding: 8px 6px;
       border-radius: 10px;
       cursor: pointer;
       text-align: center;
+      white-space: nowrap;
       transition: color 150ms ease-out;
     }
     .tab-item:hover {
@@ -698,7 +700,8 @@
       color: var(--text-muted);
     }
 
-    textarea {
+    textarea,
+    .text-input {
       width: 100%;
       background: rgba(9, 9, 11, 0.85);
       border: 1px solid var(--border);
@@ -709,7 +712,8 @@
       padding: 8px 10px;
       resize: vertical;
     }
-    textarea:focus {
+    textarea:focus,
+    .text-input:focus {
       outline: none;
       border-color: var(--primary);
     }
@@ -1084,7 +1088,7 @@
             </svg>
           </div>
           <span class="brand-title logo">PermAudit</span>
-          <span class="brand-badge">v1.1.0</span>
+          <span class="brand-badge">v1.2.0</span>
           <span class="brand-badge tab-mode-indicator" style="display: none;">Full Tab</span>
         </div>
         <span class="top-bar-subtitle">WebExtension Security Auditor · Offline Static Analysis</span>
@@ -1104,6 +1108,7 @@
       <span id="tabSlider" class="tab-slider" aria-hidden="true"></span>
       <button id="tabBtnPresets" class="tab-item active" role="tab" aria-selected="true" type="button">Presets</button>
       <button id="tabBtnFolder" class="tab-item" role="tab" aria-selected="false" type="button">Local folder</button>
+      <button id="tabBtnStore" class="tab-item" role="tab" aria-selected="false" type="button">Public Store</button>
       <button id="tabBtnCustom" class="tab-item" role="tab" aria-selected="false" type="button">Custom code</button>
     </nav>
 
@@ -1125,7 +1130,7 @@
           <line x1="12" y1="22.08" x2="12" y2="12"></line>
         </svg>
         <div style="font-weight: 600; font-size: 13px; margin-top: 6px; color: var(--text);">Audit Local Package or Extension Folder</div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Drag &amp; drop an .xpi / .zip file here, or pick files / folder</div>
+        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Drag &amp; drop an .xpi / .crx / .zip file here, or pick files / folder</div>
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 8px; align-items: center; margin-top: 10px;">
@@ -1137,7 +1142,7 @@
               <line x1="12" y1="18" x2="12" y2="12"></line>
               <line x1="9" y1="15" x2="15" y2="15"></line>
             </svg>
-            Select .xpi / .zip / Files
+            Select .xpi / .crx / Files
           </button>
           <button id="btnSelectFolder" class="btn-ghost" style="flex: 1; padding: 9px 12px; font-size: 12px; justify-content: center;" type="button">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1158,10 +1163,34 @@
       </div>
 
       <input type="file" id="folderInput" webkitdirectory directory multiple style="display: none;">
-      <input type="file" id="filesInput" multiple accept=".xpi,.zip,.js,.mjs,.json,.html,.htm" style="display: none;">
+      <input type="file" id="filesInput" multiple accept=".xpi,.crx,.zip,.js,.mjs,.json,.html,.htm" style="display: none;">
 
       <div id="folderStatus" style="font-size: 11px; color: var(--text-muted); margin-top: 8px; font-family: var(--mono); min-height: 16px;"></div>
       <div id="folderErrorCard" class="risk-alert-card" style="display: none; text-align: left; margin-top: 8px; margin-bottom: 0;"></div>
+    </div>
+  </div>
+
+  <!-- Public Store Extension Analyzer View -->
+  <div id="paneStore" style="display: none;">
+    <div class="input-panel">
+      <div>
+        <div style="font-weight: 600; font-size: 13px; color: var(--text);">Audit Public Firefox Add-on or Chrome Web Store Extension</div>
+        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Downloads the public .xpi or .crx package in memory for static AST inspection without executing code.</div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="storeUrlInput">Store URL, Chrome 32-char ID, Firefox slug, or direct .xpi / .crx URL</label>
+        <input id="storeUrlInput" class="text-input" type="text" placeholder="e.g. https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/ or Chrome ID">
+      </div>
+
+      <div id="storeExamples" class="filter-pills" style="margin-bottom: 2px;">
+        <button class="filter-pill" data-store-example="https://addons.mozilla.org/firefox/addon/ublock-origin/" type="button">Example: Firefox uBlock Origin</button>
+        <button class="filter-pill" data-store-example="cjpalhdlnbpafiamejdnhcphjbkeiagm" type="button">Example: Chrome ID</button>
+      </div>
+
+      <button id="btnAuditStore" class="btn-primary" type="button">Fetch &amp; Audit Public Package</button>
+      <div id="storeStatus" style="font-size: 11px; color: var(--text-muted); font-family: var(--mono); min-height: 16px;"></div>
+      <div id="storeErrorCard" class="risk-alert-card" style="display: none; text-align: left; margin-top: 2px; margin-bottom: 0;"></div>
     </div>
   </div>
 

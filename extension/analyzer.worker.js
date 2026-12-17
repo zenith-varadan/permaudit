@@ -8,7 +8,7 @@
 importScripts('libs/acorn.js', 'libs/walk.js', 'libs/jszip.min.js', 'engine.js');
 
 self.addEventListener('message', async (event) => {
-  const { id, type, manifest, files, buffer, filename } = event.data || {};
+  const { id, type, manifest, files, buffer, filename, storeMeta = null } = event.data || {};
   const start = performance.now();
 
   try {
@@ -20,11 +20,13 @@ self.addEventListener('message', async (event) => {
       unpackStats = unpacked.stats;
       const targetManifest = {
         ...unpacked.manifest,
-        fixtureId: unpacked.manifest.name || filename || 'archive.xpi',
+        fixtureId: (storeMeta && storeMeta.name) || unpacked.manifest.name || filename || 'archive.xpi',
       };
       report = PermAudit.runPermAudit({
         manifest: targetManifest,
         files: unpacked.files,
+        packageFormat: unpacked.stats?.packageFormat || null,
+        storeMeta,
       });
     } else if (type === 'audit-files') {
       report = PermAudit.runPermAudit({ manifest, files });

@@ -34,6 +34,18 @@
     topSites: 'topSites',
     webNavigation: 'webNavigation',
     webRequest: 'webRequest',
+    offscreen: 'offscreen',
+    sidePanel: 'sidePanel',
+    tabGroups: 'tabGroups',
+    userScripts: 'userScripts',
+    debugger: 'debugger',
+    pageCapture: 'pageCapture',
+    tabCapture: 'tabCapture',
+    desktopCapture: 'desktopCapture',
+    power: 'power',
+    tts: 'tts',
+    fontSettings: 'fontSettings',
+    gcm: 'gcm',
     // Built-in / no-permission or contextual APIs
     tabs: null,
     runtime: null,
@@ -59,6 +71,14 @@
     'chrome.history',
     'browser.storage',
     'chrome.storage',
+    'browser.bookmarks',
+    'chrome.bookmarks',
+    'browser.topSites',
+    'chrome.topSites',
+    'browser.identity.getAuthToken',
+    'chrome.identity.getAuthToken',
+    'browser.identity.getProfileUserInfo',
+    'chrome.identity.getProfileUserInfo',
   ];
 
   function lookupPermission(apiPath) {
@@ -143,6 +163,19 @@
     if (node.type === 'ConditionalExpression') {
       return resolveApiInit(node.consequent, aliasMap) || resolveApiInit(node.alternate, aliasMap);
     }
+    if (node.type === 'CallExpression' && (node.callee.type === 'FunctionExpression' || node.callee.type === 'ArrowFunctionExpression')) {
+      if (node.callee.expression && node.callee.body) {
+        return resolveApiInit(node.callee.body, aliasMap);
+      }
+      if (node.callee.body && node.callee.body.type === 'BlockStatement') {
+        for (const stmt of node.callee.body.body) {
+          if (stmt.type === 'ReturnStatement' && stmt.argument) {
+            const ret = resolveApiInit(stmt.argument, aliasMap);
+            if (ret) return ret;
+          }
+        }
+      }
+    }
     return null;
   }
 
@@ -150,6 +183,12 @@
     const aliasMap = new Map();
     const destructuredMap = new Map();
     const constStringMap = new Map();
+
+    function bindResolved(name, resolvedRoot) {
+      if (!name || !resolvedRoot) return;
+      if (BROWSER_ROOTS.has(resolvedRoot)) aliasMap.set(name, resolvedRoot);
+      else destructuredMap.set(name, resolvedRoot);
+    }
 
     getWalk().simple(ast, {
       VariableDeclaration(node) {
@@ -161,11 +200,7 @@
           if (id.type === 'Identifier') {
             const resolvedRoot = resolveApiInit(init, aliasMap);
             if (resolvedRoot) {
-              if (BROWSER_ROOTS.has(resolvedRoot)) {
-                aliasMap.set(id.name, resolvedRoot);
-              } else {
-                destructuredMap.set(id.name, resolvedRoot);
-              }
+              bindResolved(id.name, resolvedRoot);
               continue;
             }
             if (node.kind === 'const') {
@@ -186,6 +221,11 @@
             }
           }
         }
+      },
+      AssignmentExpression(node) {
+        if (node.left.type !== 'Identifier') return;
+        const resolvedRoot = resolveApiInit(node.right, aliasMap);
+        if (resolvedRoot) bindResolved(node.left.name, resolvedRoot);
       },
     });
 
@@ -450,6 +490,7 @@
   function extractHostEvidence(ast, filename, constStringMap) {
     const urls = [];
     let hasDynamicUrls = false;
+    const fetchAliases = new Set(['fetch']);
 
     function recordUrlArg(argNode, apiName, line, column) {
       if (!argNode) return;
@@ -470,12 +511,24 @@
     }
 
     getWalk().simple(ast, {
+      VariableDeclarator(node) {
+        if (node.id.type !== 'Identifier' || !node.init) return;
+        const init = node.init;
+        if (init.type === 'Identifier' && fetchAliases.has(init.name)) {
+          fetchAliases.add(node.id.name);
+        } else if (init.type === 'MemberExpression' && !init.computed && init.object.type === 'Identifier' &&
+            GLOBAL_WRAPPERS.has(init.object.name) && init.property.type === 'Identifier' && init.property.name === 'fetch') {
+          fetchAliases.add(node.id.name);
+        }
+      },
       CallExpression(node) {
         const callee = node.callee;
-        if (callee.type === 'Identifier' && callee.name === 'fetch') {
+        if (callee.type === 'Identifier' && fetchAliases.has(callee.name)) {
           recordUrlArg(node.arguments[0], 'fetch', node.loc.start.line, node.loc.start.column);
         } else if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
-          if (callee.property.name === 'open' && node.arguments.length >= 2) {
+          if (callee.object.type === 'Identifier' && GLOBAL_WRAPPERS.has(callee.object.name) && callee.property.name === 'fetch') {
+            recordUrlArg(node.arguments[0], 'fetch', node.loc.start.line, node.loc.start.column);
+          } else if (callee.property.name === 'open' && node.arguments.length >= 2) {
             recordUrlArg(node.arguments[1], 'XMLHttpRequest.open', node.loc.start.line, node.loc.start.column);
           } else if (callee.object.type === 'Identifier' && callee.object.name === 'navigator' && callee.property.name === 'sendBeacon') {
             recordUrlArg(node.arguments[0], 'navigator.sendBeacon', node.loc.start.line, node.loc.start.column);
@@ -485,6 +538,10 @@
       NewExpression(node) {
         if (node.callee.type === 'Identifier' && ['WebSocket', 'EventSource', 'URL'].includes(node.callee.name)) {
           recordUrlArg(node.arguments[0], `new ${node.callee.name}`, node.loc.start.line, node.loc.start.column);
+        } else if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.object.type === 'Identifier' &&
+            GLOBAL_WRAPPERS.has(node.callee.object.name) && node.callee.property.type === 'Identifier' &&
+            (node.callee.property.name === 'WebSocket' || node.callee.property.name === 'EventSource')) {
+          recordUrlArg(node.arguments[0], `new ${node.callee.property.name}`, node.loc.start.line, node.loc.start.column);
         }
       },
     });
@@ -1047,25 +1104,43 @@
 
   function extractNetworkSinks(ast, filename) {
     const sinks = [];
+    const fetchAliases = new Set(['fetch']);
     getWalk().simple(ast, {
-      CallExpression(node) {
-        if (node.callee.type === 'Identifier' && node.callee.name === 'fetch') {
-          sinks.push({ sink: 'fetch', file: filename, line: node.loc.start.line, column: node.loc.start.column });
+      VariableDeclarator(node) {
+        if (node.id.type !== 'Identifier' || !node.init) return;
+        const init = node.init;
+        if (init.type === 'Identifier' && fetchAliases.has(init.name)) {
+          fetchAliases.add(node.id.name);
+        } else if (init.type === 'MemberExpression' && !init.computed && init.object.type === 'Identifier' &&
+            GLOBAL_WRAPPERS.has(init.object.name) && init.property.type === 'Identifier' && init.property.name === 'fetch') {
+          fetchAliases.add(node.id.name);
         }
-        if (
-          node.callee.type === 'MemberExpression' &&
-          !node.callee.computed &&
-          node.callee.object.type === 'Identifier' &&
-          node.callee.object.name === 'navigator' &&
-          node.callee.property.type === 'Identifier' &&
-          node.callee.property.name === 'sendBeacon'
-        ) {
-          sinks.push({ sink: 'navigator.sendBeacon', file: filename, line: node.loc.start.line, column: node.loc.start.column });
+      },
+      CallExpression(node) {
+        let callee = node.callee;
+        if (callee.type === 'ChainExpression') callee = callee.expression;
+        if (callee.type === 'Identifier' && fetchAliases.has(callee.name)) {
+          sinks.push({ sink: 'fetch', file: filename, line: node.loc.start.line, column: node.loc.start.column });
+          return;
+        }
+        if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
+          if (callee.object.type === 'Identifier' && GLOBAL_WRAPPERS.has(callee.object.name) && callee.property.name === 'fetch') {
+            sinks.push({ sink: 'fetch', file: filename, line: node.loc.start.line, column: node.loc.start.column });
+            return;
+          }
+          if (callee.object.type === 'Identifier' && callee.object.name === 'navigator' && callee.property.name === 'sendBeacon') {
+            sinks.push({ sink: 'navigator.sendBeacon', file: filename, line: node.loc.start.line, column: node.loc.start.column });
+          }
         }
       },
       NewExpression(node) {
-        if (node.callee.type === 'Identifier' && (node.callee.name === 'XMLHttpRequest' || node.callee.name === 'WebSocket')) {
-          sinks.push({ sink: node.callee.name, file: filename, line: node.loc.start.line, column: node.loc.start.column });
+        const callee = node.callee;
+        if (callee.type === 'Identifier' && (callee.name === 'XMLHttpRequest' || callee.name === 'WebSocket')) {
+          sinks.push({ sink: callee.name, file: filename, line: node.loc.start.line, column: node.loc.start.column });
+        } else if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier' &&
+            GLOBAL_WRAPPERS.has(callee.object.name) && callee.property.type === 'Identifier' &&
+            (callee.property.name === 'XMLHttpRequest' || callee.property.name === 'WebSocket')) {
+          sinks.push({ sink: callee.property.name, file: filename, line: node.loc.start.line, column: node.loc.start.column });
         }
       },
     });
@@ -1325,6 +1400,9 @@
     });
     if (typeof manifest.options_page === 'string') enqueueHtml(manifest.options_page, 'options_page');
     if (typeof manifest.devtools_page === 'string') enqueueHtml(manifest.devtools_page, 'devtools_page');
+    if (manifest.side_panel && typeof manifest.side_panel.default_path === 'string') {
+      enqueueHtml(manifest.side_panel.default_path, 'side_panel.default_path');
+    }
     if (manifest.chrome_url_overrides && typeof manifest.chrome_url_overrides === 'object') {
       Object.entries(manifest.chrome_url_overrides).forEach(([k, v]) => { if (typeof v === 'string') enqueueHtml(v, `chrome_url_overrides.${k}`); });
     }
@@ -1349,7 +1427,7 @@
     };
   }
 
-  function runPermAudit({ manifest, files }) {
+  function runPermAudit({ manifest, files, packageFormat = null, storeMeta = null }) {
     const { apiPermissions: declaredPermissions, hostPermissions } = splitManifestPermissions(manifest);
     const fileContents = new Map();
     for (const f of files) fileContents.set(normalizeExtPath(f.name), f.content || '');
@@ -1503,8 +1581,10 @@
     });
 
     return {
-      version: '1.1.0',
-      fixtureId: manifest.fixtureId || manifest.name || 'custom-extension',
+      version: '1.2.0',
+      fixtureId: (storeMeta && storeMeta.name) || manifest.fixtureId || manifest.name || 'custom-extension',
+      packageFormat,
+      storeMeta,
       declaredPermissions: [...declaredPermissions].sort(),
       hostPermissions: [...hostPermissions].sort(),
       observedOrigins,
@@ -1599,11 +1679,44 @@
     MAX_FILE_BYTES: 10 * 1024 * 1024,
   };
 
+  function unwrapArchiveBytes(data) {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (bytes.byteLength < 4) {
+      throw new Error('Archive is empty or too small to be a valid extension package.');
+    }
+    // Check for Chrome CRX magic header "Cr24"
+    if (bytes[0] === 0x43 && bytes[1] === 0x72 && bytes[2] === 0x32 && bytes[3] === 0x34) {
+      if (bytes.byteLength < 16) throw new Error('Truncated CRX package header.');
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const version = view.getUint32(4, true);
+      let zipOffset = 0;
+      let format = 'crx3';
+      if (version === 2) {
+        const pubKeyLen = view.getUint32(8, true);
+        const sigLen = view.getUint32(12, true);
+        zipOffset = 16 + pubKeyLen + sigLen;
+        format = 'crx2';
+      } else if (version === 3) {
+        const headerLen = view.getUint32(8, true);
+        zipOffset = 12 + headerLen;
+        format = 'crx3';
+      } else {
+        throw new Error(`Unsupported CRX format version (${version}). Expected CRX2 or CRX3.`);
+      }
+      if (zipOffset >= bytes.byteLength - 4 || bytes[zipOffset] !== 0x50 || bytes[zipOffset + 1] !== 0x4b) {
+        throw new Error('Invalid CRX archive: ZIP payload signature missing after CRX header.');
+      }
+      return { zipBytes: bytes.subarray(zipOffset), format };
+    }
+    return { zipBytes: bytes, format: 'zip' };
+  }
+
   async function unpackArchive(buffer, limits = UNPACK_LIMITS) {
     if (!root.JSZip) {
       throw new Error('JSZip library not loaded.');
     }
-    const zip = await root.JSZip.loadAsync(buffer);
+    const { zipBytes, format } = unwrapArchiveBytes(buffer);
+    const zip = await root.JSZip.loadAsync(zipBytes);
     const allEntries = Object.values(zip.files);
 
     if (allEntries.length > limits.MAX_ENTRIES) {
@@ -1672,6 +1785,7 @@
       manifest,
       files,
       stats: {
+        packageFormat: format,
         totalEntries: allEntries.length,
         extractedFiles: files.length,
         uncompressedBytes: actualBytes,
@@ -1679,9 +1793,56 @@
     };
   }
 
+  function buildCwsCrxUrl(id) {
+    return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
+  }
+
+  function parsePublicExtensionTarget(rawInput) {
+    const input = String(rawInput || '').trim();
+    if (!input) {
+      throw new Error('Please enter a Firefox Add-ons URL, Chrome Web Store URL, or extension ID.');
+    }
+    if (/^https?:\/\/.+\.(?:xpi|crx|zip)(?:\?.*)?$/i.test(input)) {
+      const filePart = input.split('?')[0].split('/').pop() || 'extension.zip';
+      return { store: 'url', id: filePart, downloadUrl: input, storePageUrl: input };
+    }
+    const amoMatch = input.match(/^https?:\/\/addons\.mozilla\.org\/(?:[^/]+\/)?(?:firefox|android)\/addon\/([^/?#]+)/i);
+    if (amoMatch) {
+      const slug = decodeURIComponent(amoMatch[1]);
+      return {
+        store: 'amo',
+        id: slug,
+        apiUrl: `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(slug)}/`,
+        storePageUrl: `https://addons.mozilla.org/firefox/addon/${encodeURIComponent(slug)}/`,
+      };
+    }
+    const cwsMatch = input.match(/^https?:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/i);
+    if (cwsMatch) {
+      const id = cwsMatch[1].toLowerCase();
+      return { store: 'cws', id, downloadUrl: buildCwsCrxUrl(id), storePageUrl: `https://chromewebstore.google.com/detail/${id}` };
+    }
+    if (/^[a-p]{32}$/.test(input.toLowerCase())) {
+      const id = input.toLowerCase();
+      return { store: 'cws', id, downloadUrl: buildCwsCrxUrl(id), storePageUrl: `https://chromewebstore.google.com/detail/${id}` };
+    }
+    if (!/^https?:\/\//i.test(input)) {
+      const cleaned = input.replace(/^amo:/i, '').trim();
+      return {
+        store: 'amo',
+        id: cleaned,
+        apiUrl: `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(cleaned)}/`,
+        storePageUrl: `https://addons.mozilla.org/firefox/addon/${encodeURIComponent(cleaned)}/`,
+      };
+    }
+    throw new Error('Unrecognized extension URL. Use a Firefox Add-ons URL, Chrome Web Store URL/ID, or direct .xpi/.crx URL.');
+  }
+
   root.PermAudit = {
     runPermAudit,
     unpackArchive,
+    unwrapArchiveBytes,
+    parsePublicExtensionTarget,
+    buildCwsCrxUrl,
     UNPACK_LIMITS,
     PRESETS,
   };

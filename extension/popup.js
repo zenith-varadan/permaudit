@@ -26,18 +26,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const tabBtnPresets = document.getElementById('tabBtnPresets');
   const tabBtnFolder = document.getElementById('tabBtnFolder');
+  const tabBtnStore = document.getElementById('tabBtnStore');
   const tabBtnCustom = document.getElementById('tabBtnCustom');
   const panePresets = document.getElementById('panePresets');
   const paneFolder = document.getElementById('paneFolder');
+  const paneStore = document.getElementById('paneStore');
   const paneCustom = document.getElementById('paneCustom');
 
   let currentTab = 'presets';
   let presetReport = null;
   let folderReport = null;
+  let storeReport = null;
   let customReport = null;
 
   const tabSlider = document.getElementById('tabSlider');
-  const TAB_ORDER = { presets: 0, folder: 1, custom: 2 };
+  const TAB_ORDER = { presets: 0, folder: 1, store: 2, custom: 3 };
+
+  function getTabButtonByName(tabName) {
+    if (tabName === 'folder') return tabBtnFolder;
+    if (tabName === 'store') return tabBtnStore;
+    if (tabName === 'custom') return tabBtnCustom;
+    return tabBtnPresets;
+  }
 
   function positionTabSlider(activeBtn) {
     if (!tabSlider || !activeBtn) return;
@@ -52,12 +62,12 @@ document.addEventListener('DOMContentLoaded', () => {
       nextIdx > prevIdx ? 'animate-slide-right' : nextIdx < prevIdx ? 'animate-slide-left' : 'animate-enter';
 
     currentTab = tabName;
-    [tabBtnPresets, tabBtnFolder, tabBtnCustom].forEach(btn => {
+    [tabBtnPresets, tabBtnFolder, tabBtnStore, tabBtnCustom].forEach(btn => {
       if (!btn) return;
       btn.classList.remove('active');
       btn.setAttribute('aria-selected', 'false');
     });
-    [panePresets, paneFolder, paneCustom].forEach(pane => {
+    [panePresets, paneFolder, paneStore, paneCustom].forEach(pane => {
       if (pane) pane.style.display = 'none';
     });
     if (activeBtn) {
@@ -74,23 +84,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Only show audit results that belong to the active tab
     if (tabName === 'presets') {
-      if (presetReport) {
-        renderResults(presetReport);
-      } else {
-        resultsArea.style.display = 'none';
-      }
+      if (presetReport) renderResults(presetReport);
+      else resultsArea.style.display = 'none';
     } else if (tabName === 'folder') {
-      if (folderReport) {
-        renderResults(folderReport);
-      } else {
-        resultsArea.style.display = 'none';
-      }
+      if (folderReport) renderResults(folderReport);
+      else resultsArea.style.display = 'none';
+    } else if (tabName === 'store') {
+      if (storeReport) renderResults(storeReport);
+      else resultsArea.style.display = 'none';
     } else if (tabName === 'custom') {
-      if (customReport) {
-        renderResults(customReport);
-      } else {
-        resultsArea.style.display = 'none';
-      }
+      if (customReport) renderResults(customReport);
+      else resultsArea.style.display = 'none';
     }
   }
 
@@ -99,6 +103,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   if (tabBtnFolder) {
     tabBtnFolder.addEventListener('click', () => setActiveTab(tabBtnFolder, paneFolder, 'folder'));
+  }
+  if (tabBtnStore) {
+    tabBtnStore.addEventListener('click', () => setActiveTab(tabBtnStore, paneStore, 'store'));
   }
   if (tabBtnCustom) {
     tabBtnCustom.addEventListener('click', () => setActiveTab(tabBtnCustom, paneCustom, 'custom'));
@@ -213,11 +220,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const unpacked = await window.PermAudit.unpackArchive(payload.buffer);
       const targetManifest = {
         ...unpacked.manifest,
-        fixtureId: unpacked.manifest.name || payload.filename || 'archive.xpi',
+        fixtureId: (payload.storeMeta && payload.storeMeta.name) || unpacked.manifest.name || payload.filename || 'archive.xpi',
       };
       const report = window.PermAudit.runPermAudit({
         manifest: targetManifest,
         files: unpacked.files,
+        packageFormat: unpacked.stats && unpacked.stats.packageFormat ? unpacked.stats.packageFormat : null,
+        storeMeta: payload.storeMeta || null,
       });
       return {
         ...report,
@@ -256,8 +265,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (files.length === 0) return;
     setFolderError(null);
 
-    // Check if user dropped/selected an .xpi or .zip archive
-    const archiveFile = files.find(f => /\.(xpi|zip)$/i.test(f.name));
+    // Check if user dropped/selected an .xpi, .crx, or .zip archive
+    const archiveFile = files.find(f => /\.(xpi|crx|zip)$/i.test(f.name));
     if (archiveFile) {
       setFolderLoading(true, `Unpacking ${archiveFile.name}...`);
       try {
@@ -374,6 +383,201 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         handleSelectedFiles(e.dataTransfer.files);
       }
+    });
+  }
+
+  // Public Store Extension Analyzer
+  const storeUrlInput = document.getElementById('storeUrlInput');
+  const btnAuditStore = document.getElementById('btnAuditStore');
+  const storeStatus = document.getElementById('storeStatus');
+  const storeErrorCard = document.getElementById('storeErrorCard');
+  const storeExamples = document.getElementById('storeExamples');
+
+  if (storeExamples && storeUrlInput) {
+    storeExamples.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-store-example]');
+      if (!btn) return;
+      storeUrlInput.value = btn.dataset.storeExample || '';
+      storeUrlInput.focus();
+    });
+  }
+
+  function setStoreLoading(isLoading, msg) {
+    if (btnAuditStore) btnAuditStore.disabled = isLoading;
+    if (storeUrlInput) storeUrlInput.disabled = isLoading;
+    if (storeStatus && msg !== undefined) storeStatus.textContent = msg;
+  }
+
+  function setStoreError(message, rawTarget, downloadUrl) {
+    if (!storeErrorCard) return;
+    storeErrorCard.textContent = '';
+    if (!message) {
+      storeErrorCard.style.display = 'none';
+      return;
+    }
+    storeErrorCard.style.display = 'block';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'risk-title';
+    titleEl.textContent = 'Could Not Fetch Public Package in Browser';
+    storeErrorCard.appendChild(titleEl);
+
+    const detailEl = document.createElement('div');
+    detailEl.className = 'risk-detail';
+    detailEl.textContent = message;
+    storeErrorCard.appendChild(detailEl);
+
+    const hintEl = document.createElement('div');
+    hintEl.className = 'risk-sub';
+    const cmdText = `node src/cli.js --store "${rawTarget || ''}" --html --pdf`;
+    const cliLine = document.createElement('div');
+    cliLine.textContent = 'Tip: Run from PermAudit CLI or download the package and drop it in Local folder: ';
+    const codeEl = document.createElement('code');
+    codeEl.textContent = cmdText;
+    cliLine.appendChild(codeEl);
+    hintEl.appendChild(cliLine);
+
+    if (downloadUrl && /^https?:\/\//i.test(downloadUrl)) {
+      const linkWrap = document.createElement('div');
+      linkWrap.style.marginTop = '6px';
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.color = 'var(--on-danger)';
+      link.style.textDecoration = 'underline';
+      link.textContent = 'Open store package download URL directly';
+      linkWrap.appendChild(link);
+      hintEl.appendChild(linkWrap);
+    }
+
+    storeErrorCard.appendChild(hintEl);
+  }
+
+  async function requestOptionalHostAccess(target) {
+    const extApi =
+      (typeof browser !== 'undefined' && browser.permissions && browser.permissions.request)
+        ? browser
+        : (typeof chrome !== 'undefined' && chrome.permissions && chrome.permissions.request ? chrome : null);
+    if (!extApi || location.protocol === 'file:') return true;
+
+    const origins = [];
+    if (target.store === 'amo') {
+      origins.push('https://addons.mozilla.org/*');
+    } else if (target.store === 'cws') {
+      origins.push('https://clients2.google.com/*', 'https://clients2.googleusercontent.com/*');
+    }
+    if (origins.length === 0) return true;
+
+    try {
+      const granted = await extApi.permissions.request({ origins });
+      return granted !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  async function runStoreAudit() {
+    if (!storeUrlInput) return;
+    const rawTarget = storeUrlInput.value.trim();
+    setStoreError(null);
+
+    let target;
+    try {
+      target = window.PermAudit.parsePublicExtensionTarget(rawTarget);
+    } catch (err) {
+      setStoreLoading(false, 'Invalid store target.');
+      setStoreError(err.message, rawTarget, null);
+      return;
+    }
+
+    setStoreLoading(true, `Resolving ${target.store.toUpperCase()} target ${target.id}...`);
+
+    const permitted = await requestOptionalHostAccess(target);
+    if (!permitted) {
+      setStoreLoading(false, 'Host permission declined.');
+      setStoreError('Optional network access for this store domain was declined.', rawTarget, target.downloadUrl || target.storePageUrl);
+      return;
+    }
+
+    let downloadUrl = target.downloadUrl;
+    let storeMeta = {
+      store: target.store === 'cws' ? 'Chrome Web Store' : target.store === 'amo' ? 'Firefox Add-ons (AMO)' : 'Direct URL',
+      id: target.id,
+      name: target.id,
+      version: null,
+      storeUrl: target.storePageUrl,
+    };
+
+    try {
+      if (target.store === 'amo') {
+        setStoreLoading(true, `Querying Firefox Add-ons metadata for '${target.id}'...`);
+        const metaRes = await fetch(target.apiUrl, { headers: { Accept: 'application/json' } });
+        if (!metaRes.ok) {
+          throw new Error(`AMO metadata lookup returned HTTP ${metaRes.status}. Verify the add-on slug/URL is public.`);
+        }
+        const meta = await metaRes.json();
+        const fileUrl =
+          (meta.current_version && meta.current_version.file && meta.current_version.file.url) ||
+          (meta.current_version && Array.isArray(meta.current_version.files) && meta.current_version.files[0] && meta.current_version.files[0].url);
+        if (!fileUrl) {
+          throw new Error(`No downloadable public .xpi file found for '${target.id}'.`);
+        }
+        downloadUrl = fileUrl;
+        const nameObj = meta.name;
+        const displayName = typeof nameObj === 'string'
+          ? nameObj
+          : (nameObj && (nameObj['en-US'] || Object.values(nameObj)[0])) || target.id;
+        storeMeta = {
+          store: 'Firefox Add-ons (AMO)',
+          id: target.id,
+          name: displayName,
+          version: meta.current_version ? meta.current_version.version : null,
+          storeUrl: meta.url || target.storePageUrl,
+          downloadUrl: fileUrl,
+        };
+      }
+
+      setStoreLoading(true, `Downloading package for ${storeMeta.name}...`);
+      const pkgRes = await fetch(downloadUrl, { redirect: 'follow' });
+      if (!pkgRes.ok) {
+        throw new Error(`Package download returned HTTP ${pkgRes.status}.`);
+      }
+      const buffer = await pkgRes.arrayBuffer();
+      if (!buffer || buffer.byteLength === 0) {
+        throw new Error('Store returned an empty 0-byte response.');
+      }
+
+      setStoreLoading(true, `Unpacking & analyzing ${storeMeta.name}...`);
+      storeReport = await runAuditAsync({
+        type: 'audit-archive',
+        buffer,
+        filename: target.store === 'cws' ? `${target.id}.crx` : `${target.id}.xpi`,
+        storeMeta,
+      });
+
+      const permCount = (storeReport.declaredPermissions || []).length + (storeReport.hostPermissions || []).length;
+      const jsCount = storeReport.unpackStats ? storeReport.unpackStats.extractedFiles : storeReport.filesScanned || 0;
+      const fmt = storeReport.packageFormat ? ` (.${storeReport.packageFormat})` : '';
+      setStoreLoading(false, `Audited ${storeReport.fixtureId}${fmt}: ${jsCount} file(s), ${permCount} permission(s) in ${storeReport.analysisMs || 0} ms.`);
+      renderResults(storeReport);
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      const isCors = /networkerror|failed to fetch|cors|load failed/i.test(msg);
+      const friendly = isCors
+        ? `Browser CORS or offline policy blocked direct fetch (${msg}). You can download the package directly or run the PermAudit CLI command below.`
+        : msg;
+      setStoreLoading(false, 'Public store audit could not complete in browser.');
+      setStoreError(friendly, rawTarget, downloadUrl || target.storePageUrl);
+    }
+  }
+
+  if (btnAuditStore) {
+    btnAuditStore.addEventListener('click', runStoreAudit);
+  }
+  if (storeUrlInput) {
+    storeUrlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runStoreAudit();
     });
   }
 
@@ -817,6 +1021,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function getActiveReport() {
     if (currentTab === 'folder') return folderReport;
+    if (currentTab === 'store') return storeReport;
     if (currentTab === 'custom') return customReport;
     return presetReport;
   }
@@ -869,7 +1074,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.body.classList.remove('is-launching');
       if (topNav) topNav.classList.add('liquid-glass-enter');
       if (appShell) appShell.classList.add('liquid-glass-enter');
-      const activeBtn = currentTab === 'folder' ? tabBtnFolder : currentTab === 'custom' ? tabBtnCustom : tabBtnPresets;
+      const activeBtn = getTabButtonByName(currentTab);
       requestAnimationFrame(() => positionTabSlider(activeBtn));
     }
 
@@ -924,10 +1129,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (requestedTab === 'folder') {
     setActiveTab(tabBtnFolder, paneFolder, 'folder');
     if (requestedPick === 'files' && folderStatus) {
-      folderStatus.textContent = 'Full Tab ready — click "Select .xpi / .zip / Files" or drop your package here.';
+      folderStatus.textContent = 'Full Tab ready — click "Select .xpi / .crx / Files" or drop your package here.';
     } else if (requestedPick === 'folder' && folderStatus) {
       folderStatus.textContent = 'Full Tab ready — click "Select Folder" or drop your extension folder here.';
     }
+  } else if (requestedTab === 'store') {
+    setActiveTab(tabBtnStore, paneStore, 'store');
   } else if (requestedTab === 'custom') {
     setActiveTab(tabBtnCustom, paneCustom, 'custom');
   } else {
@@ -944,7 +1151,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   window.addEventListener('resize', () => {
-    const activeBtn = currentTab === 'folder' ? tabBtnFolder : currentTab === 'custom' ? tabBtnCustom : tabBtnPresets;
-    positionTabSlider(activeBtn);
+    positionTabSlider(getTabButtonByName(currentTab));
   });
 });

@@ -153,7 +153,12 @@
       skippedVendors.length > 0
         ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped.</p>`
         : '';
-    const versionStr = report.version || '1.1.0';
+    const versionStr = report.version || '1.2.0';
+    const sourceBadgeHtml = report.storeMeta
+      ? `<div><strong>Public Source:</strong> <code>${escapeHtml(report.storeMeta.store)} (${escapeHtml(report.storeMeta.id)})</code></div>`
+      : report.packageFormat
+        ? `<div><strong>Package:</strong> <code>.${escapeHtml(report.packageFormat)}</code></div>`
+        : '';
 
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
@@ -200,7 +205,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;bac
 </style></head>
 <body><div class="container">
 <header><div><div class="brand-title">PermAudit Security Report</div><div class="brand-sub">Offline Static AST WebExtension Permission, Exfiltration &amp; Injection Inspector</div></div>
-<div class="target-meta"><div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div><div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div><div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div></div></header>
+<div class="target-meta"><div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div>${sourceBadgeHtml}<div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div><div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div></div></header>
 <div class="status-banner ${statusBannerClass}"><div><strong>Security Verdict</strong><div class="muted-note">${escapeHtml(profile.summary)}</div></div>${statusBadge}</div>
 <section class="profile-panel"><div class="profile-top"><div class="profile-title-wrap"><h2 style="font-size:1.08rem;">Security Profile Breakdown</h2><span class="badge ${profile.score >= 75 ? 'badge-danger' : profile.score >= 25 ? 'badge-warning' : 'badge-success'}">${escapeHtml(profile.riskLabel)}</span></div><div class="score-pill"><span class="score-val">${profile.score}</span><span class="score-max">/ 100 RISK (${escapeHtml(profile.grade)})</span></div></div><div class="meter-track"><div class="meter-fill" style="width:${profile.score}%;"></div></div><div class="cat-grid">${categoryCardsHtml}</div>${highlightsHtml}${vendorNote}</section>
 <div class="stats-grid"><div class="stat-card"><div class="stat-num">${detectedApis.length}</div><div class="stat-label">APIs Detected</div></div><div class="stat-card"><div class="stat-num">${findings.length}</div><div class="stat-label">Permission Findings</div></div><div class="stat-card"><div class="stat-num" style="color:${hasExfil ? 'var(--danger)' : 'var(--success)'};">${exfiltrationRisks.length}</div><div class="stat-label">Exfiltration Risks</div></div><div class="stat-card"><div class="stat-num" style="color:${hasInj ? 'var(--warning)' : 'var(--success)'};">${injectionRisks.length}</div><div class="stat-label">Injection Risks</div></div></div>
@@ -265,7 +270,7 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
 
   function generatePdf(report) {
     const profile = report.securityProfile || { score: 0, grade: 'Safe', riskLabel: 'SAFE', summary: 'Clean audit.', categories: {}, highlights: [] };
-    const versionStr = report.version || '1.1.0';
+    const versionStr = report.version || '1.2.0';
     const pages = [];
     let cmds = [];
     let y = PAGE_H - MARGIN;
@@ -363,7 +368,12 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
     rect(MARGIN, y - headerH, 5, headerH, { fill: '0.22 0.74 0.97' });
     txt('PermAudit Security Audit Report', MARGIN + 18, y - 24, { font: 'F2', size: 17, color: '0.97 0.98 1.00' });
     txt(`Version ${versionStr}  |  Offline Static AST Inspector  |  Zero Code Execution`, MARGIN + 18, y - 41, { font: 'F1', size: 8.8, color: '0.64 0.72 0.84' });
-    txt(`Target: ${report.fixtureId}`, MARGIN + 18, y - 56, { font: 'F2', size: 9, color: '0.49 0.83 0.99' });
+    const storeNote = report.storeMeta
+      ? `  |  ${report.storeMeta.store}: ${report.storeMeta.id}`
+      : report.packageFormat
+        ? `  |  Package: .${report.packageFormat}`
+        : '';
+    txt(`Target: ${report.fixtureId}${storeNote}`, MARGIN + 18, y - 56, { font: 'F2', size: 9, color: '0.49 0.83 0.99' });
     y -= headerH + 14;
 
     const theme = scoreTheme(profile.score);

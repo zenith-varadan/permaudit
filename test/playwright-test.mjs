@@ -20,9 +20,13 @@ async function run() {
 
   await page.goto(popupUrl);
 
-  // Check header
+  // Check header & version badge
   const title = await page.textContent('.logo');
-  console.log(`Logo text: ${title.trim()}`);
+  const versionBadge = await page.textContent('.brand-badge');
+  console.log(`Logo text: ${title.trim()} | Version: ${versionBadge.trim()}`);
+  if (versionBadge.trim() !== 'v1.2.0') {
+    throw new Error(`Expected version badge v1.2.0, got ${versionBadge.trim()}`);
+  }
 
   // Check presets
   const presets = await page.$$('.preset-btn');
@@ -96,6 +100,23 @@ async function run() {
   const screenshotFolderResult = path.resolve(__dirname, '../screenshot-popup-folder-result.png');
   await page.screenshot({ path: screenshotFolderResult, fullPage: false });
   console.log(`Saved screenshot folder result: ${screenshotFolderResult}`);
+
+  // Test Public Store tab
+  console.log('Switching to Public Store tab...');
+  await page.click('#tabBtnStore');
+  await page.waitForTimeout(350);
+  const isResultsVisibleOnStore = await page.isVisible('#resultsArea');
+  if (isResultsVisibleOnStore) {
+    throw new Error('Expected #resultsArea to remain hidden when switching to fresh Public Store tab');
+  }
+  await page.click('[data-store-example*="ublock-origin"]');
+  const populatedStoreUrl = await page.inputValue('#storeUrlInput');
+  if (!populatedStoreUrl.includes('ublock-origin')) {
+    throw new Error('Expected example pill to populate #storeUrlInput');
+  }
+  const screenshotStoreTab = path.resolve(__dirname, '../screenshot-popup-store-tab.png');
+  await page.screenshot({ path: screenshotStoreTab, fullPage: false });
+  console.log(`Saved screenshot store tab: ${screenshotStoreTab}`);
 
   // Test custom input audit via Custom Tab
   console.log('Switching to Custom Code tab...');

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PermAudit — WebExtension Auditor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Static AST security and permission auditor for WebExtensions. Audits permission bloat, undeclared APIs, and malicious data exfiltration.",
   "action": {
     "default_popup": "popup.html",
@@ -20,5 +20,10 @@
       }
     }
   },
-  "permissions": []
+  "permissions": [],
+  "optional_host_permissions": [
+    "https://addons.mozilla.org/*",
+    "https://clients2.google.com/*",
+    "https://clients2.googleusercontent.com/*"
+  ]
 }

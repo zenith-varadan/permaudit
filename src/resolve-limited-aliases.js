@@ -72,6 +72,24 @@ function resolveApiInit(node, aliasMap) {
     return resolveApiInit(node.consequent, aliasMap) || resolveApiInit(node.alternate, aliasMap);
   }
 
+  // IIFE / arrow wrapper returning browser/chrome: `(() => browser || chrome)()`
+  if (
+    node.type === 'CallExpression' &&
+    (node.callee.type === 'FunctionExpression' || node.callee.type === 'ArrowFunctionExpression')
+  ) {
+    if (node.callee.expression && node.callee.body) {
+      return resolveApiInit(node.callee.body, aliasMap);
+    }
+    if (node.callee.body?.type === 'BlockStatement') {
+      for (const stmt of node.callee.body.body) {
+        if (stmt.type === 'ReturnStatement' && stmt.argument) {
+          const ret = resolveApiInit(stmt.argument, aliasMap);
+          if (ret) return ret;
+        }
+      }
+    }
+  }
+
   return null;
 }
 
@@ -88,6 +106,15 @@ export function resolveAliases(ast) {
   const destructuredMap = new Map();
   const constStringMap = new Map();
 
+  function bindResolved(name, resolvedRoot) {
+    if (!name || !resolvedRoot) return;
+    if (BROWSER_ROOTS.has(resolvedRoot)) {
+      aliasMap.set(name, resolvedRoot);
+    } else {
+      destructuredMap.set(name, resolvedRoot);
+    }
+  }
+
   walk.simple(ast, {
     VariableDeclaration(node) {
       for (const declarator of node.declarations) {
@@ -99,12 +126,7 @@ export function resolveAliases(ast) {
         if (id.type === 'Identifier') {
           const resolvedRoot = resolveApiInit(init, aliasMap);
           if (resolvedRoot) {
-            if (BROWSER_ROOTS.has(resolvedRoot)) {
-              aliasMap.set(id.name, resolvedRoot);
-            } else {
-              // e.g. `const c = browser.cookies;`
-              destructuredMap.set(id.name, resolvedRoot);
-            }
+            bindResolved(id.name, resolvedRoot);
             continue;
           }
 
@@ -131,6 +153,15 @@ export function resolveAliases(ast) {
             destructuredMap.set(localName, `${resolvedBase}.${memberName}`);
           }
         }
+      }
+    },
+
+    // Pattern: `let api; api = typeof browser !== 'undefined' ? browser : chrome;`
+    AssignmentExpression(node) {
+      if (node.left.type !== 'Identifier') return;
+      const resolvedRoot = resolveApiInit(node.right, aliasMap);
+      if (resolvedRoot) {
+        bindResolved(node.left.name, resolvedRoot);
       }
     },
   });

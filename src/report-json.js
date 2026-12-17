@@ -4,7 +4,7 @@
  * Timestamps are excluded to ensure determinism across runs.
  */
 
-const PROTOTYPE_VERSION = '1.1.0';
+const PROTOTYPE_VERSION = '1.2.0';
 
 /**
  * @param {object} params
@@ -26,6 +26,8 @@ export function buildReport({
   exfiltrationRisks = [],
   injectionRisks = [],
   securityProfile = null,
+  packageFormat = null,
+  storeMeta = null,
   analysisCompleteness,
   limitations,
 }) {
@@ -50,6 +52,8 @@ export function buildReport({
     version: PROTOTYPE_VERSION,
     prototypeVersion: PROTOTYPE_VERSION,
     fixtureId,
+    packageFormat,
+    storeMeta,
     declaredPermissions: [...declaredPermissions].sort(),
     hostPermissions: [...hostPermissions].sort(),
     observedOrigins,

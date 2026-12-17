@@ -196,6 +196,9 @@ export function discoverEntrypoints(manifest, fileContents, parseFn) {
   }
   if (typeof manifest.options_page === 'string') enqueueHtml(manifest.options_page, 'options_page');
   if (typeof manifest.devtools_page === 'string') enqueueHtml(manifest.devtools_page, 'devtools_page');
+  if (manifest.side_panel && typeof manifest.side_panel.default_path === 'string') {
+    enqueueHtml(manifest.side_panel.default_path, 'side_panel.default_path');
+  }
   if (manifest.chrome_url_overrides && typeof manifest.chrome_url_overrides === 'object') {
     for (const [k, v] of Object.entries(manifest.chrome_url_overrides)) {
       if (typeof v === 'string') enqueueHtml(v, `chrome_url_overrides.${k}`);
@@ -219,7 +222,7 @@ export function discoverEntrypoints(manifest, fileContents, parseFn) {
   }
 
   const allJsFiles = Array.from(fileContents.keys())
-    .filter(p => p.toLowerCase().endsWith('.js'))
+    .filter(p => /\.(js|mjs)$/i.test(p))
     .sort();
   const unreferencedFiles = allJsFiles.filter(p => !reachableJs.has(p));
 

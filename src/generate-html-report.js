@@ -244,7 +244,12 @@ export function generateHtmlReport(report) {
       ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped (${escapeHtml(skippedVendors.map(v => v.file).join(', '))}).</p>`
       : '';
 
-  const versionStr = report.version || report.prototypeVersion || '1.1.0';
+  const versionStr = report.version || report.prototypeVersion || '1.2.0';
+  const sourceBadgeHtml = report.storeMeta
+    ? `<div><strong>Public Source:</strong> <code>${escapeHtml(report.storeMeta.store)} (${escapeHtml(report.storeMeta.id)})</code></div>`
+    : report.packageFormat
+      ? `<div><strong>Package:</strong> <code>.${escapeHtml(report.packageFormat)}</code></div>`
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -457,6 +462,7 @@ export function generateHtmlReport(report) {
       </div>
       <div class="target-meta">
         <div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div>
+        ${sourceBadgeHtml}
         <div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div>
         <div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div>
       </div>

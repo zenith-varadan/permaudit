@@ -1,34 +1,85 @@
 /**
  * cli.js
- * Command-line entry point for the PermAudit prototype.
- * Usage: node src/cli.js <fixture-directory>
+ * Command-line entry point for PermAudit v1.2.0.
+ * Usage:
+ *   node src/cli.js <directory | file.xpi | file.crx | file.zip> [--html] [--pdf]
+ *   node src/cli.js --store <AMO-URL/slug | CWS-URL/ID | direct-package-URL> [--html] [--pdf]
  *
- * Prints a JSON report and a concise text summary (PR-14).
- * Never executes fixture source code.
+ * Prints a JSON report and a concise text summary.
+ * Never executes extension source code.
  */
 
-import { analyzeFixture } from './analyze-fixture.js';
+import { analyzeFixture, analyzeExtensionPackage } from './analyze-fixture.js';
+import { unpackArchive } from './unpack.js';
+import { fetchPublicExtension } from './store-fetch.js';
 import { serializeReport } from './report-json.js';
 import { generateHtmlReport } from './generate-html-report.js';
 import { generatePdfReport } from './generate-pdf-report.js';
 import { resolve } from 'path';
-import { writeFileSync } from 'fs';
+import { readFileSync, statSync, writeFileSync } from 'fs';
 
 const args = process.argv.slice(2);
-const fixtureDir = args.find(a => !a.startsWith('--'));
 const wantsHtml = args.includes('--html');
 const wantsPdf = args.includes('--pdf');
 
-if (!fixtureDir) {
-  console.error('Usage: node src/cli.js <fixture-directory> [--html] [--pdf]');
+let storeTarget = null;
+const positional = [];
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--html' || arg === '--pdf') continue;
+  if (arg === '--store') {
+    storeTarget = args[i + 1] || null;
+    i += 1;
+    continue;
+  }
+  if (arg.startsWith('--store=')) {
+    storeTarget = arg.slice('--store='.length);
+    continue;
+  }
+  if (!arg.startsWith('--')) {
+    positional.push(arg);
+  }
+}
+
+const targetPath = positional[0];
+
+if (!storeTarget && !targetPath) {
+  console.error('Usage:');
+  console.error('  node src/cli.js <directory | file.xpi | file.crx | file.zip> [--html] [--pdf]');
+  console.error('  node src/cli.js --store <AMO-URL/slug | CWS-URL/ID | direct-URL> [--html] [--pdf]');
   process.exit(1);
 }
 
-const absDir = resolve(fixtureDir);
-
 let report;
 try {
-  report = analyzeFixture(absDir);
+  if (storeTarget) {
+    console.error(`[Public Store] Fetching ${storeTarget} ...`);
+    const fetched = await fetchPublicExtension(storeTarget);
+    const unpacked = await unpackArchive(fetched.buffer);
+    report = analyzeExtensionPackage({
+      manifest: unpacked.manifest,
+      files: unpacked.files,
+      fixtureId: fetched.storeMeta.name || unpacked.manifest.name || fetched.storeMeta.id,
+      packageFormat: unpacked.stats.packageFormat,
+      storeMeta: fetched.storeMeta,
+    });
+  } else {
+    const absTarget = resolve(targetPath);
+    const st = statSync(absTarget);
+    if (st.isFile()) {
+      const buf = readFileSync(absTarget);
+      const unpacked = await unpackArchive(buf);
+      report = analyzeExtensionPackage({
+        manifest: unpacked.manifest,
+        files: unpacked.files,
+        fixtureId: unpacked.manifest.name || targetPath,
+        packageFormat: unpacked.stats.packageFormat,
+      });
+    } else {
+      report = analyzeFixture(absTarget);
+    }
+  }
 } catch (err) {
   console.error(`Analysis failed: ${err.message}`);
   process.exit(1);
@@ -57,6 +108,12 @@ console.log(serializeReport(report));
 console.error('');
 console.error('=== PermAudit Summary ===');
 console.error(`Target:             ${report.fixtureId}`);
+if (report.storeMeta) {
+  console.error(`Public Store:       ${report.storeMeta.store} (${report.storeMeta.id})`);
+}
+if (report.packageFormat) {
+  console.error(`Package Format:     ${report.packageFormat.toUpperCase()}`);
+}
 if (report.securityProfile) {
   console.error(`Security Profile:   ${report.securityProfile.riskLabel} (${report.securityProfile.score}/100, Grade ${report.securityProfile.grade})`);
 }

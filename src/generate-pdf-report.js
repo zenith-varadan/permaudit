@@ -87,7 +87,7 @@ function buildPages(report) {
       unresolvedAccesses: report.unresolvedAccesses || [],
     });
 
-  const versionStr = report.version || report.prototypeVersion || '1.1.0';
+  const versionStr = report.version || report.prototypeVersion || '1.2.0';
   const pages = [];
   let cmds = [];
   let y = PAGE_H - MARGIN;
@@ -226,7 +226,12 @@ function buildPages(report) {
   rect(MARGIN, y - headerH, 5, headerH, { fill: '0.22 0.74 0.97' });
   txt('PermAudit Security Audit Report', MARGIN + 18, y - 24, { font: 'F2', size: 17, color: '0.97 0.98 1.00' });
   txt(`Version ${versionStr}  |  Offline Static AST Inspector  |  Zero Code Execution`, MARGIN + 18, y - 41, { font: 'F1', size: 8.8, color: '0.64 0.72 0.84' });
-  txt(`Target: ${report.fixtureId}`, MARGIN + 18, y - 56, { font: 'F2', size: 9, color: '0.49 0.83 0.99' });
+  const storeNote = report.storeMeta
+    ? `  |  ${report.storeMeta.store}: ${report.storeMeta.id}`
+    : report.packageFormat
+      ? `  |  Package: .${report.packageFormat}`
+      : '';
+  txt(`Target: ${report.fixtureId}${storeNote}`, MARGIN + 18, y - 56, { font: 'F2', size: 9, color: '0.49 0.83 0.99' });
   y -= headerH + 14;
 
   // ── 2. Security Profile Card (Score Box + Horizontal Meter + 4 Category Chips) ─
