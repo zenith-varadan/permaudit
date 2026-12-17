@@ -454,27 +454,92 @@ document.addEventListener('DOMContentLoaded', () => {
     storeErrorCard.appendChild(hintEl);
   }
 
-  async function requestOptionalHostAccess(target) {
-    const extApi =
-      (typeof browser !== 'undefined' && browser.permissions && browser.permissions.request)
-        ? browser
-        : (typeof chrome !== 'undefined' && chrome.permissions && chrome.permissions.request ? chrome : null);
-    if (!extApi || location.protocol === 'file:') return true;
+  function getExtPermissionsApi() {
+    if (typeof browser !== 'undefined' && browser.permissions && browser.permissions.request) return browser.permissions;
+    if (typeof chrome !== 'undefined' && chrome.permissions && chrome.permissions.request) return chrome.permissions;
+    return null;
+  }
 
-    const origins = [];
+  function getRequiredOriginsForTarget(target) {
     if (target.store === 'amo') {
-      origins.push('https://addons.mozilla.org/*');
-    } else if (target.store === 'cws') {
-      origins.push('https://clients2.google.com/*', 'https://clients2.googleusercontent.com/*');
+      return ['https://addons.mozilla.org/*'];
     }
-    if (origins.length === 0) return true;
+    if (target.store === 'cws') {
+      return target.isBareChromiumId
+        ? ['https://clients2.google.com/*', 'https://clients2.googleusercontent.com/*', 'https://edge.microsoft.com/*', '*://*.dl.delivery.mp.microsoft.com/*']
+        : ['https://clients2.google.com/*', 'https://clients2.googleusercontent.com/*'];
+    }
+    if (target.store === 'edge') {
+      return ['https://edge.microsoft.com/*', '*://*.dl.delivery.mp.microsoft.com/*'];
+    }
+    if (target.store === 'opera') {
+      return ['https://addons.opera.com/*', 'https://*/*'];
+    }
+    if (target.downloadUrl) {
+      try {
+        const u = new URL(target.downloadUrl);
+        const origins = [`${u.origin}/*`];
+        if (u.hostname === 'github.com' || u.hostname.endsWith('.github.com')) {
+          origins.push('https://objects.githubusercontent.com/*', 'https://release-assets.githubusercontent.com/*');
+        }
+        return origins;
+      } catch {
+        return ['https://*/*'];
+      }
+    }
+    return [];
+  }
+
+  async function ensureOptionalHostAccess(target, rawTarget) {
+    const permsApi = getExtPermissionsApi();
+    if (!permsApi || location.protocol === 'file:') return 'granted';
+
+    const origins = getRequiredOriginsForTarget(target);
+    if (origins.length === 0) return 'granted';
 
     try {
-      const granted = await extApi.permissions.request({ origins });
-      return granted !== false;
+      const alreadyGranted = await permsApi.contains({ origins });
+      if (alreadyGranted) return 'granted';
     } catch {
-      return true;
+      // Proceed to request
     }
+
+    // In Firefox/Chromium toolbar popup mode, opening a permission doorhanger closes the popup.
+    // Hand off seamlessly to Full Tab mode so the user can approve and view the audit without losing context.
+    if (isPopupMode()) {
+      openInFullTab(`?tab=store&target=${encodeURIComponent(rawTarget)}&launch=1`);
+      return 'opened-tab';
+    }
+
+    try {
+      const granted = await permsApi.request({ origins });
+      return granted === false ? 'denied' : 'granted';
+    } catch {
+      return 'granted';
+    }
+  }
+
+  async function fetchPackageBytes(url) {
+    const res = await fetch(url, { redirect: 'follow' });
+    if (res.status === 204) {
+      throw new Error('Store returned 204 No Content (extension ID may be delisted, MV2-removed, or unlisted).');
+    }
+    if (!res.ok) {
+      throw new Error(`Package download returned HTTP ${res.status}.`);
+    }
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength === 0) {
+      throw new Error('Store returned an empty 0-byte response.');
+    }
+    const bytes = new Uint8Array(buf);
+    const isArchiveMagic =
+      (bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+      (bytes[0] === 0x43 && bytes[1] === 0x72 && bytes[2] === 0x32 && bytes[3] === 0x34);
+    if (!isArchiveMagic && contentType.includes('text/html')) {
+      throw new Error('URL returned an HTML webpage instead of an .xpi / .crx / .zip extension package.');
+    }
+    return buf;
   }
 
   async function runStoreAudit() {
@@ -493,18 +558,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     setStoreLoading(true, `Resolving ${target.store.toUpperCase()} target ${target.id}...`);
 
-    const permitted = await requestOptionalHostAccess(target);
-    if (!permitted) {
+    const accessState = await ensureOptionalHostAccess(target, rawTarget);
+    if (accessState === 'opened-tab') {
+      setStoreLoading(false, 'Opened Full Tab so permission prompt stays open.');
+      return;
+    }
+    if (accessState === 'denied') {
       setStoreLoading(false, 'Host permission declined.');
       setStoreError('Optional network access for this store domain was declined.', rawTarget, target.downloadUrl || target.storePageUrl);
       return;
     }
 
     let downloadUrl = target.downloadUrl;
+    let storeName =
+      target.store === 'cws' ? 'Chrome Web Store' :
+      target.store === 'edge' ? 'Microsoft Edge Add-ons' :
+      target.store === 'opera' ? 'Opera Add-ons' :
+      target.store === 'amo' ? 'Firefox Add-ons (AMO)' : 'Direct URL';
     let storeMeta = {
-      store: target.store === 'cws' ? 'Chrome Web Store' : target.store === 'amo' ? 'Firefox Add-ons (AMO)' : 'Direct URL',
+      store: storeName,
       id: target.id,
-      name: target.id,
+      name: null,
       version: null,
       storeUrl: target.storePageUrl,
     };
@@ -539,21 +613,33 @@ document.addEventListener('DOMContentLoaded', () => {
         };
       }
 
-      setStoreLoading(true, `Downloading package for ${storeMeta.name}...`);
-      const pkgRes = await fetch(downloadUrl, { redirect: 'follow' });
-      if (!pkgRes.ok) {
-        throw new Error(`Package download returned HTTP ${pkgRes.status}.`);
-      }
-      const buffer = await pkgRes.arrayBuffer();
-      if (!buffer || buffer.byteLength === 0) {
-        throw new Error('Store returned an empty 0-byte response.');
+      setStoreLoading(true, `Downloading package (${storeName})...`);
+      let buffer;
+      let resolvedStore = target.store;
+      try {
+        buffer = await fetchPackageBytes(downloadUrl);
+      } catch (primaryErr) {
+        if (target.isBareChromiumId && target.fallbackDownloadUrl) {
+          try {
+            setStoreLoading(true, `Checking Microsoft Edge Add-ons for ID ${target.id}...`);
+            buffer = await fetchPackageBytes(target.fallbackDownloadUrl);
+            resolvedStore = 'edge';
+            storeMeta.store = 'Microsoft Edge Add-ons';
+            storeMeta.storeUrl = `https://microsoftedge.microsoft.com/addons/detail/${target.id}`;
+            downloadUrl = target.fallbackDownloadUrl;
+          } catch {
+            throw primaryErr;
+          }
+        } else {
+          throw primaryErr;
+        }
       }
 
-      setStoreLoading(true, `Unpacking & analyzing ${storeMeta.name}...`);
+      setStoreLoading(true, `Unpacking & analyzing ${storeMeta.name || target.id}...`);
       storeReport = await runAuditAsync({
         type: 'audit-archive',
         buffer,
-        filename: target.store === 'cws' ? `${target.id}.crx` : `${target.id}.xpi`,
+        filename: (resolvedStore === 'cws' || resolvedStore === 'edge') ? `${target.id}.crx` : `${target.id}.xpi`,
         storeMeta,
       });
 
@@ -567,7 +653,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const msg = err && err.message ? err.message : String(err);
       const isCors = /networkerror|failed to fetch|cors|load failed/i.test(msg);
       const friendly = isCors
-        ? `Browser CORS or offline policy blocked direct fetch (${msg}). You can download the package directly or run the PermAudit CLI command below.`
+        ? `Browser blocked cross-origin download (${msg}). Check optional host permissions, download the package directly, or run the PermAudit CLI command below.`
         : msg;
       setStoreLoading(false, 'Public store audit could not complete in browser.');
       setStoreError(friendly, rawTarget, downloadUrl || target.storePageUrl);
@@ -1137,6 +1223,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   } else if (requestedTab === 'store') {
     setActiveTab(tabBtnStore, paneStore, 'store');
+    const requestedTarget = urlParams.get('target');
+    if (requestedTarget && storeUrlInput) {
+      storeUrlInput.value = requestedTarget;
+      setStoreLoading(false, 'Full Tab ready — click "Fetch & Audit Public Package" to approve access and analyze.');
+    }
   } else if (requestedTab === 'custom') {
     setActiveTab(tabBtnCustom, paneCustom, 'custom');
   } else {

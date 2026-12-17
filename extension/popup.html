@@ -1174,18 +1174,19 @@
   <div id="paneStore" style="display: none;">
     <div class="input-panel">
       <div>
-        <div style="font-weight: 600; font-size: 13px; color: var(--text);">Audit Public Firefox Add-on or Chrome Web Store Extension</div>
-        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Downloads the public .xpi or .crx package in memory for static AST inspection without executing code.</div>
+        <div style="font-weight: 600; font-size: 13px; color: var(--text);">Audit Any Public Browser Extension</div>
+        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Supports Firefox Add-ons, Chrome/Brave Web Store, Microsoft Edge Add-ons, Opera, 32-char IDs, or direct .xpi/.crx/.zip URLs.</div>
       </div>
 
       <div class="field-group">
-        <label class="field-label" for="storeUrlInput">Store URL, Chrome 32-char ID, Firefox slug, or direct .xpi / .crx URL</label>
-        <input id="storeUrlInput" class="text-input" type="text" placeholder="e.g. https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/ or Chrome ID">
+        <label class="field-label" for="storeUrlInput">Store URL, Chrome/Brave/Edge 32-char ID, Firefox slug, or package URL</label>
+        <input id="storeUrlInput" class="text-input" type="text" placeholder="e.g. eimadpbcbfnmbkopoojfekhnkhdbieeh, AMO URL, CWS URL, Edge URL, or .crx/.xpi URL">
       </div>
 
       <div id="storeExamples" class="filter-pills" style="margin-bottom: 2px;">
-        <button class="filter-pill" data-store-example="https://addons.mozilla.org/firefox/addon/ublock-origin/" type="button">Example: Firefox uBlock Origin</button>
-        <button class="filter-pill" data-store-example="cjpalhdlnbpafiamejdnhcphjbkeiagm" type="button">Example: Chrome ID</button>
+        <button class="filter-pill" data-store-example="https://addons.mozilla.org/firefox/addon/ublock-origin/" type="button">Firefox: uBlock Origin</button>
+        <button class="filter-pill" data-store-example="eimadpbcbfnmbkopoojfekhnkhdbieeh" type="button">Chrome/Brave: Dark Reader</button>
+        <button class="filter-pill" data-store-example="https://microsoftedge.microsoft.com/addons/detail/ublock-origin/odfafepnkmbhccpbejgmiehpchacaeak" type="button">Edge: uBlock Origin</button>
       </div>
 
       <button id="btnAuditStore" class="btn-primary" type="button">Fetch &amp; Audit Public Package</button>

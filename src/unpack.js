@@ -91,6 +91,7 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
   let manifestEntry = null;
   let totalBytes = 0;
   const targetEntries = [];
+  const localeEntries = new Map();
 
   for (const entry of allEntries) {
     if (entry.dir) continue;
@@ -116,6 +117,9 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
 
     if (lower === 'manifest.json') {
       manifestEntry = entry;
+    } else if (/^_locales\/([^/]+)\/messages\.json$/.test(lower)) {
+      const locMatch = lower.match(/^_locales\/([^/]+)\/messages\.json$/);
+      if (locMatch) localeEntries.set(locMatch[1], entry);
     } else if (/\.(js|mjs|html|htm)$/i.test(lower)) {
       targetEntries.push({ entry, relPath });
     }
@@ -131,6 +135,31 @@ export async function unpackArchive(data, limits = UNPACK_LIMITS) {
     manifest = JSON.parse(manifestText);
   } catch (err) {
     throw new Error(`Invalid manifest.json: ${err.message}`);
+  }
+
+  // Resolve __MSG_key__ localized extension name if present
+  if (typeof manifest.name === 'string' && /^__MSG_([A-Za-z0-9_@]+)__$/.test(manifest.name.trim())) {
+    const msgKey = manifest.name.trim().slice(6, -2).toLowerCase();
+    const defLoc = String(manifest.default_locale || 'en').toLowerCase().replace('-', '_');
+    const localeEntry =
+      localeEntries.get(defLoc) ||
+      localeEntries.get(defLoc.split('_')[0]) ||
+      localeEntries.get('en') ||
+      localeEntries.get('en_us') ||
+      localeEntries.values().next().value;
+    if (localeEntry) {
+      try {
+        const msgs = JSON.parse(await localeEntry.async('string'));
+        for (const [k, v] of Object.entries(msgs || {})) {
+          if (k.toLowerCase() === msgKey && typeof v?.message === 'string' && v.message.trim()) {
+            manifest.name = v.message.trim();
+            break;
+          }
+        }
+      } catch {
+        // Keep original manifest.name on malformed messages.json
+      }
+    }
   }
 
   let actualTotalBytes = Buffer.byteLength(manifestText, 'utf8');

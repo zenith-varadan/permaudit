@@ -14,12 +14,12 @@ Parses extension manifests, HTML entry points, and JavaScript sources with Acorn
 ### Firefox (`about:debugging`)
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Click **"Load Temporary Add-on..."**.
-3. Select `extension/manifest.json`.
+3. Select `extension/manifest.json` (or install `dist/permaudit-1.2.0.xpi` from the GitHub Releases page).
 4. Click the **PermAudit** toolbar icon for compact popup mode, or click the **Open Tab Mode** button for the full-screen dashboard.
 
-### Brave / Chrome (`Load unpacked`)
-1. Open `brave://extensions` or `chrome://extensions` and enable **Developer mode**.
-2. Click **"Load unpacked"** and select the `extension/` folder.
+### Chrome / Brave / Edge (`Load unpacked`)
+1. Open `chrome://extensions`, `brave://extensions`, or `edge://extensions` and enable **Developer mode**.
+2. Click **"Load unpacked"** and select the `extension/` folder (note: Chrome/Brave ignore Firefox's `browser_specific_settings` key safely).
 
 ---
 
@@ -29,7 +29,8 @@ Parses extension manifests, HTML entry points, and JavaScript sources with Acorn
    - Drag and drop `.xpi`, `.crx` (Chrome CRX2/CRX3), or `.zip` packages, or select unpacked extension folders/files directly in the **Local folder** tab.
    - Runs inside a dedicated Web Worker (`extension/analyzer.worker.js`) with a 60-second watchdog timeout and zip-bomb caps (max 20,000 entries, 100 MB uncompressed, 10 MB per JS file).
 2. **Public Extension Store Analyzer (`Public Store` tab & `--store` CLI):**
-   - Inspect public **Firefox Add-ons (AMO)** URLs/slugs, **Chrome Web Store** URLs/32-character IDs, or direct `.xpi`/`.crx`/`.zip` package links without installing them.
+   - Inspect public **Firefox Add-ons (AMO)** URLs/slugs/IDs, **Chrome Web Store** URLs/32-char IDs, **Microsoft Edge Add-ons** URLs/`edge:` IDs, **Opera Add-ons** URLs, or direct `.xpi`/`.crx`/`.zip` package links across Firefox, Chrome, Brave, and Edge without installing them.
+   - Automatically resolves localized `__MSG_...__` extension names from `_locales/*/messages.json` and falls back cleanly from CWS 204 to Microsoft Edge for shared 32-char Chromium IDs.
 3. **Security Profile, Risk Scoring & Permission Verification:**
    - Computes a transparent `0–100` risk score (`Safe`, `Low`, `Moderate`, `High`, `Critical`) across Permissions, Host Scope, Data Leak, and Injection.
    - Flags `potentially-unused`, `supported-by-detected-usage`, `detected-usage-not-declared`, and `unmapped-api` across MV2/MV3 namespaces (`offscreen`, `sidePanel`, `tabGroups`, `userScripts`, `debugger`, `cookies`, `history`, etc.).

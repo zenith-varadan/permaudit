@@ -18,15 +18,17 @@ self.addEventListener('message', async (event) => {
     if (type === 'audit-archive') {
       const unpacked = await PermAudit.unpackArchive(buffer);
       unpackStats = unpacked.stats;
+      const storeDisplayName = storeMeta && storeMeta.name && storeMeta.name !== storeMeta.id ? storeMeta.name : null;
+      const resolvedMeta = storeMeta ? { ...storeMeta, name: storeDisplayName || unpacked.manifest.name || storeMeta.name } : null;
       const targetManifest = {
         ...unpacked.manifest,
-        fixtureId: (storeMeta && storeMeta.name) || unpacked.manifest.name || filename || 'archive.xpi',
+        fixtureId: storeDisplayName || unpacked.manifest.name || (storeMeta && storeMeta.id) || filename || 'archive.xpi',
       };
       report = PermAudit.runPermAudit({
         manifest: targetManifest,
         files: unpacked.files,
         packageFormat: unpacked.stats?.packageFormat || null,
-        storeMeta,
+        storeMeta: resolvedMeta,
       });
     } else if (type === 'audit-files') {
       report = PermAudit.runPermAudit({ manifest, files });

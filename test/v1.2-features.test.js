@@ -327,3 +327,50 @@ test('v1.2 real-world MV3 accuracy: storage, activeTab, declarativeNetRequest ru
   // Sanity speed bound (< 2000ms for full multi-file unpack + parse + cross-file correlation)
   assert.ok(elapsedMs < 2000, `Expected unpack + full audit < 2000ms, got ${Math.round(elapsedMs)}ms`);
 });
+
+test('store-fetch & unpack: supports Edge/Opera URLs, CWS 204 fallback to Edge, and __MSG__ localization', async () => {
+  const edge = parsePublicExtensionTarget('https://microsoftedge.microsoft.com/addons/detail/ublock-origin/odfafepnkmbhccpbejgmiehpchacaeak');
+  assert.equal(edge.store, 'edge');
+  assert.equal(edge.id, 'odfafepnkmbhccpbejgmiehpchacaeak');
+
+  const opera = parsePublicExtensionTarget('https://addons.opera.com/en/extensions/details/ublock/');
+  assert.equal(opera.store, 'opera');
+  assert.equal(opera.id, 'ublock');
+
+  const bare = parsePublicExtensionTarget('chrome:eimadpbcbfnmbkopoojfekhnkhdbieeh');
+  assert.equal(bare.store, 'cws');
+  assert.equal(bare.id, 'eimadpbcbfnmbkopoojfekhnkhdbieeh');
+
+  const localizedZip = await buildSampleZipBytes(
+    { manifest_version: 3, name: '__MSG_extName__', default_locale: 'en', permissions: ['storage'] },
+    {
+      '_locales/en/messages.json': JSON.stringify({ extName: { message: 'Dark Reader Test' } }),
+      'bg.js': 'chrome.storage.local.get(["theme"]);',
+    }
+  );
+  const localizedCrx = wrapAsCrx3(localizedZip);
+
+  // Bare 32-char ID where CWS returns 204 -> fallback succeeds from Edge Add-ons & resolves __MSG_extName__
+  const fallbackFetch = async (url) => {
+    if (String(url).includes('clients2.google.com')) {
+      return new Response(null, { status: 204 });
+    }
+    if (String(url).includes('edge.microsoft.com')) {
+      return new Response(localizedCrx, { status: 200 });
+    }
+    return new Response('<html><body>Not a package</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+
+  const fetched = await fetchPublicExtension('odfafepnkmbhccpbejgmiehpchacaeak', fallbackFetch);
+  assert.equal(fetched.storeMeta.store, 'Microsoft Edge Add-ons');
+  const unpacked = await unpackArchive(fetched.buffer);
+  assert.equal(unpacked.manifest.name, 'Dark Reader Test');
+
+  await assert.rejects(
+    () => fetchPublicExtension('https://example.com/listing-page', fallbackFetch),
+    /HTML webpage instead of/
+  );
+});

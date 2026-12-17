@@ -1675,7 +1675,12 @@
 
     return {
       version: '1.2.0',
-      fixtureId: (storeMeta && storeMeta.name) || manifest.fixtureId || manifest.name || 'custom-extension',
+      fixtureId:
+        (storeMeta && storeMeta.name && storeMeta.name !== storeMeta.id ? storeMeta.name : null) ||
+        manifest.fixtureId ||
+        manifest.name ||
+        (storeMeta && storeMeta.id) ||
+        'custom-extension',
       packageFormat,
       storeMeta,
       declaredPermissions: [...declaredPermissions].sort(),
@@ -1819,6 +1824,7 @@
     let manifestEntry = null;
     let totalBytes = 0;
     const targetEntries = [];
+    const localeEntries = new Map();
     const encoder = new TextEncoder();
 
     for (const entry of allEntries) {
@@ -1840,6 +1846,9 @@
 
       if (lower === 'manifest.json') {
         manifestEntry = entry;
+      } else if (/^_locales\/([^/]+)\/messages\.json$/.test(lower)) {
+        const locMatch = lower.match(/^_locales\/([^/]+)\/messages\.json$/);
+        if (locMatch) localeEntries.set(locMatch[1], entry);
       } else if (/\.(js|mjs|html|htm)$/i.test(lower)) {
         targetEntries.push({ entry, relPath });
       }
@@ -1855,6 +1864,30 @@
       manifest = JSON.parse(manifestText);
     } catch (err) {
       throw new Error(`Invalid manifest.json: ${err.message}`);
+    }
+
+    if (typeof manifest.name === 'string' && /^__MSG_([A-Za-z0-9_@]+)__$/.test(manifest.name.trim())) {
+      const msgKey = manifest.name.trim().slice(6, -2).toLowerCase();
+      const defLoc = String(manifest.default_locale || 'en').toLowerCase().replace('-', '_');
+      const localeEntry =
+        localeEntries.get(defLoc) ||
+        localeEntries.get(defLoc.split('_')[0]) ||
+        localeEntries.get('en') ||
+        localeEntries.get('en_us') ||
+        localeEntries.values().next().value;
+      if (localeEntry) {
+        try {
+          const msgs = JSON.parse(await localeEntry.async('string'));
+          for (const [k, v] of Object.entries(msgs || {})) {
+            if (k.toLowerCase() === msgKey && v && typeof v.message === 'string' && v.message.trim()) {
+              manifest.name = v.message.trim();
+              break;
+            }
+          }
+        } catch {
+          // Keep original name on invalid messages.json
+        }
+      }
     }
 
     let actualBytes = encoder.encode(manifestText).length;
@@ -1899,10 +1932,32 @@
     return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=134.0&acceptformat=crx2,crx3&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
   }
 
+  function buildEdgeCrxUrl(id) {
+    return `https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&prod=chromiumcrx&prodchannel=&x=id%3D${encodeURIComponent(id)}%26installsource%3Dondemand%26uc`;
+  }
+
   function parsePublicExtensionTarget(rawInput) {
     const input = String(rawInput || '').trim();
     if (!input) {
-      throw new Error('Please enter a Firefox Add-ons URL, Chrome Web Store URL, or extension ID.');
+      throw new Error('Please enter a Firefox Add-ons URL, Chrome Web Store URL/ID, Edge Add-ons URL, or package URL.');
+    }
+    if (/^(?:chrome|cws):/i.test(input)) {
+      const rest = input.replace(/^(?:chrome|cws):/i, '').trim();
+      const idMatch = rest.match(/([a-p]{32})/i);
+      if (!idMatch) throw new Error('Expected a 32-character Chrome extension ID after prefix.');
+      const id = idMatch[1].toLowerCase();
+      return { store: 'cws', id, downloadUrl: buildCwsCrxUrl(id), storePageUrl: `https://chromewebstore.google.com/detail/${id}` };
+    }
+    if (/^edge:/i.test(input)) {
+      const rest = input.replace(/^edge:/i, '').trim();
+      const idMatch = rest.match(/([a-p]{32})/i);
+      if (!idMatch) throw new Error('Expected a 32-character Edge extension ID after edge: prefix.');
+      const id = idMatch[1].toLowerCase();
+      return { store: 'edge', id, downloadUrl: buildEdgeCrxUrl(id), storePageUrl: `https://microsoftedge.microsoft.com/addons/detail/${id}` };
+    }
+    if (/^url:/i.test(input)) {
+      const directUrl = input.replace(/^url:/i, '').trim();
+      return { store: 'url', id: directUrl.split('?')[0].split('/').pop() || 'extension.zip', downloadUrl: directUrl, storePageUrl: directUrl };
     }
     if (/^https?:\/\/.+\.(?:xpi|crx|zip)(?:\?.*)?$/i.test(input)) {
       const filePart = input.split('?')[0].split('/').pop() || 'extension.zip';
@@ -1918,25 +1973,43 @@
         storePageUrl: `https://addons.mozilla.org/firefox/addon/${encodeURIComponent(slug)}/`,
       };
     }
-    const cwsMatch = input.match(/^https?:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/i);
+    const edgeMatch = input.match(/^https?:\/\/microsoftedge\.microsoft\.com\/addons\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/i);
+    if (edgeMatch) {
+      const id = edgeMatch[1].toLowerCase();
+      return { store: 'edge', id, downloadUrl: buildEdgeCrxUrl(id), storePageUrl: `https://microsoftedge.microsoft.com/addons/detail/${id}` };
+    }
+    const cwsMatch = input.match(/^https?:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/(?:[^?#]*\/)?detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/i);
     if (cwsMatch) {
       const id = cwsMatch[1].toLowerCase();
       return { store: 'cws', id, downloadUrl: buildCwsCrxUrl(id), storePageUrl: `https://chromewebstore.google.com/detail/${id}` };
     }
+    const operaMatch = input.match(/^https?:\/\/addons\.opera\.com\/(?:[^/]+\/)?extensions\/details\/([^/?#]+)/i);
+    if (operaMatch) {
+      const slug = decodeURIComponent(operaMatch[1]);
+      return { store: 'opera', id: slug, downloadUrl: `https://addons.opera.com/extensions/download/${encodeURIComponent(slug)}/`, storePageUrl: input };
+    }
     if (/^[a-p]{32}$/.test(input.toLowerCase())) {
       const id = input.toLowerCase();
-      return { store: 'cws', id, downloadUrl: buildCwsCrxUrl(id), storePageUrl: `https://chromewebstore.google.com/detail/${id}` };
-    }
-    if (!/^https?:\/\//i.test(input)) {
-      const cleaned = input.replace(/^amo:/i, '').trim();
       return {
-        store: 'amo',
-        id: cleaned,
-        apiUrl: `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(cleaned)}/`,
-        storePageUrl: `https://addons.mozilla.org/firefox/addon/${encodeURIComponent(cleaned)}/`,
+        store: 'cws',
+        id,
+        isBareChromiumId: true,
+        downloadUrl: buildCwsCrxUrl(id),
+        fallbackDownloadUrl: buildEdgeCrxUrl(id),
+        storePageUrl: `https://chromewebstore.google.com/detail/${id}`,
       };
     }
-    throw new Error('Unrecognized extension URL. Use a Firefox Add-ons URL, Chrome Web Store URL/ID, or direct .xpi/.crx URL.');
+    if (/^https?:\/\//i.test(input)) {
+      const filePart = input.split('?')[0].split('/').pop() || 'extension.zip';
+      return { store: 'url', id: filePart, downloadUrl: input, storePageUrl: input };
+    }
+    const cleaned = input.replace(/^(?:amo|firefox):/i, '').trim();
+    return {
+      store: 'amo',
+      id: cleaned,
+      apiUrl: `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(cleaned)}/`,
+      storePageUrl: `https://addons.mozilla.org/firefox/addon/${encodeURIComponent(cleaned)}/`,
+    };
   }
 
   root.PermAudit = {
@@ -1945,6 +2018,7 @@
     unwrapArchiveBytes,
     parsePublicExtensionTarget,
     buildCwsCrxUrl,
+    buildEdgeCrxUrl,
     UNPACK_LIMITS,
     PRESETS,
   };

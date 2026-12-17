@@ -62,12 +62,19 @@ try {
     const unpacked = await unpackArchive(fetched.buffer);
     timing.unpackMs = Math.round(performance.now() - unpackStart);
     const analyzeStart = performance.now();
+    const storeDisplayName =
+      fetched.storeMeta.name && fetched.storeMeta.name !== fetched.storeMeta.id
+        ? fetched.storeMeta.name
+        : null;
     report = analyzeExtensionPackage({
       manifest: unpacked.manifest,
       files: unpacked.files,
-      fixtureId: fetched.storeMeta.name || unpacked.manifest.name || fetched.storeMeta.id,
+      fixtureId: storeDisplayName || unpacked.manifest.name || fetched.storeMeta.id,
       packageFormat: unpacked.stats.packageFormat,
-      storeMeta: fetched.storeMeta,
+      storeMeta: {
+        ...fetched.storeMeta,
+        name: storeDisplayName || unpacked.manifest.name || fetched.storeMeta.name,
+      },
     });
     timing.analysisMs = Math.round(performance.now() - analyzeStart);
   } else {
