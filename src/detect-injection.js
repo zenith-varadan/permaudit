@@ -31,6 +31,16 @@ function isEmptyStringLiteral(node) {
   return node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.every(q => q.value.cooked === '');
 }
 
+function isStaticOnlyExpression(node) {
+  if (!node) return false;
+  if (node.type === 'Literal') return true;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return true;
+  if (node.type === 'BinaryExpression' && node.operator === '+') {
+    return isStaticOnlyExpression(node.left) && isStaticOnlyExpression(node.right);
+  }
+  return false;
+}
+
 function isStringLikeNode(node) {
   if (!node) return false;
   if (node.type === 'Literal' && typeof node.value === 'string') return true;
@@ -144,8 +154,9 @@ export function extractInjectionRisks(ast, filename) {
           return;
         }
 
-        // 4. document.write(...) / document.writeln(...)
+        // 4. document.write(...) / document.writeln(...) — skip purely static string literals
         if (callee.object.type === 'Identifier' && callee.object.name === 'document' && DOC_WRITE_METHODS.has(propName)) {
+          if (isStaticOnlyExpression(node.arguments[0])) return;
           risks.push(makeFinding({
             type: 'dom-xss-sink',
             severity: 'high',
@@ -153,14 +164,16 @@ export function extractInjectionRisks(ast, filename) {
             line,
             column,
             sink: `document.${propName}()`,
-            description: `document.${propName}() writes raw HTML directly to the document, creating XSS injection risk.`,
+            description: `document.${propName}() writes dynamic HTML directly to the document, creating XSS injection risk.`,
             remediation: 'Use DOM element creation (createElement + textContent) instead.',
           }));
           return;
         }
 
-        // 5. el.insertAdjacentHTML(...) / range.createContextualFragment(...)
+        // 5. el.insertAdjacentHTML(...) / range.createContextualFragment(...) — skip static HTML literals
         if (DOM_HTML_METHOD_SINKS.has(propName)) {
+          const htmlArg = propName === 'insertAdjacentHTML' ? node.arguments[1] : node.arguments[0];
+          if (isStaticOnlyExpression(htmlArg)) return;
           risks.push(makeFinding({
             type: 'dom-xss-sink',
             severity: 'high',
@@ -168,7 +181,7 @@ export function extractInjectionRisks(ast, filename) {
             line,
             column,
             sink: `${propName}()`,
-            description: `${propName}() parses raw HTML strings into the DOM and risks XSS if input is untrusted.`,
+            description: `${propName}() parses dynamic HTML strings into the DOM and risks XSS if input is untrusted.`,
             remediation: 'Build nodes with document.createElement() and textContent.',
           }));
           return;
@@ -238,7 +251,7 @@ export function extractInjectionRisks(ast, filename) {
         node.left.property.type === 'Identifier' &&
         DOM_HTML_PROP_SINKS.has(node.left.property.name)
       ) {
-        if (isEmptyStringLiteral(node.right)) return;
+        if (isEmptyStringLiteral(node.right) || isStaticOnlyExpression(node.right)) return;
         risks.push(makeFinding({
           type: 'dom-xss-sink',
           severity: 'high',
@@ -246,7 +259,7 @@ export function extractInjectionRisks(ast, filename) {
           line: node.loc?.start.line ?? 1,
           column: node.loc?.start.column ?? 0,
           sink: `.${node.left.property.name} =`,
-          description: `Assigning HTML to .${node.left.property.name} can execute injected scripts if any value is unescaped.`,
+          description: `Assigning dynamic HTML to .${node.left.property.name} can execute injected scripts if input is untrusted.`,
           remediation: 'Use .textContent or safe DOM node APIs instead of raw HTML assignment.',
         }));
       }

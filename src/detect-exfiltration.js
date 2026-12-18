@@ -13,13 +13,11 @@
 
 import * as walk from 'acorn-walk';
 
-const SENSITIVE_PREFIXES = [
+const HIGH_SENSITIVITY_PREFIXES = [
   'browser.cookies',
   'chrome.cookies',
   'browser.history',
   'chrome.history',
-  'browser.storage',
-  'chrome.storage',
   'browser.bookmarks',
   'chrome.bookmarks',
   'browser.topSites',
@@ -30,7 +28,20 @@ const SENSITIVE_PREFIXES = [
   'chrome.identity.getProfileUserInfo',
 ];
 
+const SENSITIVE_PREFIXES = [
+  ...HIGH_SENSITIVITY_PREFIXES,
+  'browser.storage',
+  'chrome.storage',
+];
+
 const GLOBAL_WRAPPERS = new Set(['window', 'self', 'globalThis']);
+
+export function isHighSensitivitySource(apiPath) {
+  if (!apiPath) return false;
+  return HIGH_SENSITIVITY_PREFIXES.some(
+    prefix => apiPath === prefix || apiPath.startsWith(prefix + '.')
+  );
+}
 
 /**
  * Check if an apiPath belongs to a sensitive namespace.
@@ -168,10 +179,11 @@ export function correlateExfiltration({ filename, detectedApis, sinks }) {
     const sinkNames = [...new Set(sinks.map(s => s.sink))];
     const firstSource = sensitiveApis[0];
     const firstSink = sinks[0];
+    const hasCriticalSource = sensitiveApis.some(a => isHighSensitivitySource(a.apiPath));
 
     risks.push({
       type: 'potential-exfiltration-risk',
-      severity: 'high',
+      severity: hasCriticalSource ? 'high' : 'medium',
       file: filename,
       sources: sourcePaths,
       sinks: sinkNames,
@@ -179,7 +191,9 @@ export function correlateExfiltration({ filename, detectedApis, sinks }) {
         source: firstSource.line,
         sink: firstSink.line,
       },
-      description: `Sensitive API access (${sourcePaths.join(', ')}) co-occurs with outbound network request (${sinkNames.join(', ')}) in same file.`,
+      description: hasCriticalSource
+        ? `Sensitive API access (${sourcePaths.join(', ')}) co-occurs with outbound network request (${sinkNames.join(', ')}) in same file.`
+        : `Extension storage (${sourcePaths.join(', ')}) co-occurs with outbound request (${sinkNames.join(', ')}); review if syncing user data.`,
       evidence: {
         sources: sensitiveApis.map(a => ({
           apiPath: a.apiPath,

@@ -64,13 +64,11 @@
     { pattern: `chrome.${ns}`, requiredPermission: perm },
   ]);
 
-  const SENSITIVE_PREFIXES = [
+  const HIGH_SENSITIVITY_PREFIXES = [
     'browser.cookies',
     'chrome.cookies',
     'browser.history',
     'chrome.history',
-    'browser.storage',
-    'chrome.storage',
     'browser.bookmarks',
     'chrome.bookmarks',
     'browser.topSites',
@@ -79,6 +77,12 @@
     'chrome.identity.getAuthToken',
     'browser.identity.getProfileUserInfo',
     'chrome.identity.getProfileUserInfo',
+  ];
+
+  const SENSITIVE_PREFIXES = [
+    ...HIGH_SENSITIVITY_PREFIXES,
+    'browser.storage',
+    'chrome.storage',
   ];
 
   function lookupPermission(apiPath) {
@@ -91,6 +95,11 @@
       }
     }
     return { requiredPermission: null, mapped: false };
+  }
+
+  function isHighSensitivitySource(apiPath) {
+    if (!apiPath) return false;
+    return HIGH_SENSITIVITY_PREFIXES.some(prefix => apiPath === prefix || apiPath.startsWith(prefix + '.'));
   }
 
   function isSensitiveSource(apiPath) {
@@ -724,6 +733,16 @@
     return node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.every(q => q.value.cooked === '');
   }
 
+  function isStaticOnlyExpression(node) {
+    if (!node) return false;
+    if (node.type === 'Literal') return true;
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return true;
+    if (node.type === 'BinaryExpression' && node.operator === '+') {
+      return isStaticOnlyExpression(node.left) && isStaticOnlyExpression(node.right);
+    }
+    return false;
+  }
+
   function isStringLikeNode(node) {
     if (!node) return false;
     if (node.type === 'Literal' && typeof node.value === 'string') return true;
@@ -780,11 +799,14 @@
             return;
           }
           if (callee.object.type === 'Identifier' && callee.object.name === 'document' && DOC_WRITE_METHODS.has(propName)) {
-            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `document.${propName}()`, description: `document.${propName}() writes raw HTML directly to the document, creating XSS injection risk.`, remediation: 'Use DOM element creation (createElement + textContent) instead.' });
+            if (isStaticOnlyExpression(node.arguments[0])) return;
+            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `document.${propName}()`, description: `document.${propName}() writes dynamic HTML directly to the document, creating XSS injection risk.`, remediation: 'Use DOM element creation (createElement + textContent) instead.' });
             return;
           }
           if (DOM_HTML_METHOD_SINKS.has(propName)) {
-            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `${propName}()`, description: `${propName}() parses raw HTML strings into the DOM and risks XSS if input is untrusted.`, remediation: 'Build nodes with document.createElement() and textContent.' });
+            const htmlArg = propName === 'insertAdjacentHTML' ? node.arguments[1] : node.arguments[0];
+            if (isStaticOnlyExpression(htmlArg)) return;
+            pushRisk({ type: 'dom-xss-sink', severity: 'high', line, column, sink: `${propName}()`, description: `${propName}() parses dynamic HTML strings into the DOM and risks XSS if input is untrusted.`, remediation: 'Build nodes with document.createElement() and textContent.' });
             return;
           }
           if (propName === 'postMessage' && node.arguments.length >= 2 && node.arguments[1].type === 'Literal' && node.arguments[1].value === '*') {
@@ -806,8 +828,8 @@
       },
       AssignmentExpression(node) {
         if (node.left.type === 'MemberExpression' && !node.left.computed && node.left.property.type === 'Identifier' && DOM_HTML_PROP_SINKS.has(node.left.property.name)) {
-          if (isEmptyStringLiteral(node.right)) return;
-          pushRisk({ type: 'dom-xss-sink', severity: 'high', line: node.loc?.start.line ?? 1, column: node.loc?.start.column ?? 0, sink: `.${node.left.property.name} =`, description: `Assigning HTML to .${node.left.property.name} can execute injected scripts if any value is unescaped.`, remediation: 'Use .textContent or safe DOM node APIs instead of raw HTML assignment.' });
+          if (isEmptyStringLiteral(node.right) || isStaticOnlyExpression(node.right)) return;
+          pushRisk({ type: 'dom-xss-sink', severity: 'high', line: node.loc?.start.line ?? 1, column: node.loc?.start.column ?? 0, sink: `.${node.left.property.name} =`, description: `Assigning dynamic HTML to .${node.left.property.name} can execute injected scripts if input is untrusted.`, remediation: 'Use .textContent or safe DOM node APIs instead of raw HTML assignment.' });
         }
       },
     });
@@ -997,17 +1019,20 @@
       seenPairs.add(key);
       const sourcePaths = [...new Set(sourceApis.map(a => a.apiPath))];
       const sinkNames = [...new Set(sinks.map(s => s.sink))];
+      const hasHighSensitivity = sourceApis.some(a => isHighSensitivitySource(a.apiPath));
       risks.push({
         type: 'potential-exfiltration-risk',
         scope: 'cross-file',
-        severity: 'critical',
+        severity: hasHighSensitivity ? 'critical' : 'medium',
         file: `${sourceFile} -> ${sinkFile}`,
         sourceFile,
         sinkFile,
         sources: sourcePaths,
         sinks: sinkNames,
         lines: { source: sourceApis[0]?.line ?? 1, sink: sinks[0]?.line ?? 1 },
-        description: `Cross-file data flow (${via}): sensitive read (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}.`,
+        description: hasHighSensitivity
+          ? `Cross-file data flow (${via}): sensitive read (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}.`
+          : `Cross-file storage flow (${via}): extension storage (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}; review if syncing user data.`,
       });
     };
 
@@ -1023,6 +1048,21 @@
           if (imp.sourceFile !== f.file) addCross({ sourceFile: f.file, sinkFile: imp.sourceFile, sourceApis: localSensitive, sinks: imp.sinks, via: `helper ${imp.localName}()` });
         }
       }
+      if (f.importedSensitiveHelpers.length > 0 && f.importedSinkHelpers.length > 0) {
+        for (const impSens of f.importedSensitiveHelpers) {
+          for (const impSink of f.importedSinkHelpers) {
+            if (impSens.sourceFile !== impSink.sourceFile) {
+              addCross({
+                sourceFile: impSens.sourceFile,
+                sinkFile: impSink.sourceFile,
+                sourceApis: impSens.apis,
+                sinks: impSink.sinks,
+                via: `${f.file}: ${impSens.localName}() -> ${impSink.localName}()`,
+              });
+            }
+          }
+        }
+      }
     }
 
     const senders = fileSummaries.filter(
@@ -1030,18 +1070,22 @@
            f.detectedApis.some(a => a.apiPath.endsWith('runtime.sendMessage') || a.apiPath.endsWith('runtime.connect') || a.apiPath.endsWith('tabs.sendMessage'))
     );
     const receivers = fileSummaries.filter(
-      f => f.sinks.length > 0 && f.detectedApis.some(a => a.apiPath.endsWith('runtime.onMessage') || a.apiPath.endsWith('runtime.onConnect'))
+      f => (f.sinks.length > 0 || f.importedSinkHelpers.length > 0) && f.detectedApis.some(a => a.apiPath.endsWith('runtime.onMessage') || a.apiPath.endsWith('runtime.onConnect'))
     );
     for (const sender of senders) {
       for (const receiver of receivers) {
         if (sender.file === receiver.file) continue;
-        addCross({ sourceFile: sender.file, sinkFile: receiver.file, sourceApis: sender.detectedApis.filter(a => isSensitiveSource(a.apiPath)), sinks: receiver.sinks, via: 'runtime messaging' });
+        const receiverSinks = [...receiver.sinks, ...receiver.importedSinkHelpers.flatMap(h => h.sinks)];
+        addCross({ sourceFile: sender.file, sinkFile: receiver.file, sourceApis: sender.detectedApis.filter(a => isSensitiveSource(a.apiPath)), sinks: receiverSinks, via: 'runtime messaging' });
       }
     }
     return risks;
   }
 
-  const HIGH_RISK_APIS = new Set(['cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy', 'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger']);
+  const HIGH_RISK_APIS = new Set([
+    'cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy',
+    'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger', 'userScripts',
+  ]);
 
   function computeSecurityProfile({
     hostPermissions = [],
@@ -1054,8 +1098,17 @@
   }) {
     const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
     const catStatus = (pct) => (pct === 0 ? 'clean' : pct < 30 ? 'low' : pct < 60 ? 'moderate' : pct < 85 ? 'high' : 'critical');
+    const gradeFromScore = (score) => {
+      if (score === 0) return { grade: 'Safe', riskLabel: 'SAFE' };
+      if (score < 25) return { grade: 'Low', riskLabel: 'LOW RISK' };
+      if (score < 50) return { grade: 'Risky', riskLabel: 'RISKY' };
+      if (score < 75) return { grade: 'Mid-Critical', riskLabel: 'MID-CRITICAL' };
+      return { grade: 'Critical', riskLabel: 'CRITICAL' };
+    };
     const highlights = [];
+    const threats = [];
 
+    // 1. Permission Threat Hygiene (Normal supported APIs = 0 points)
     const unused = findings.filter(f => f.label === 'potentially-unused');
     const undeclared = findings.filter(f => f.label === 'detected-usage-not-declared');
     const uncertain = findings.filter(f => f.label === 'uncertain');
@@ -1063,99 +1116,163 @@
     let permTag = 'Clean';
 
     if (undeclared.length > 0) {
-      permPoints += clamp(25 + (undeclared.length - 1) * 15, 0, 45);
+      const highRiskUndec = undeclared.filter(u => HIGH_RISK_APIS.has(u.permission));
+      permPoints += highRiskUndec.length > 0
+        ? clamp(35 + (undeclared.length - 1) * 15, 0, 55)
+        : clamp(20 + (undeclared.length - 1) * 10, 0, 40);
       permTag = `${undeclared.length} Undeclared`;
       highlights.push(`${undeclared.length} permission(s) used in code without manifest declaration`);
+      threats.push({
+        level: highRiskUndec.length > 0 ? 'mid-critical' : 'risky',
+        category: 'Permission',
+        title: `Undeclared permission usage (${undeclared.map(u => u.permission).join(', ')})`,
+        detail: undeclared[0].description,
+      });
     }
     if (unused.length > 0) {
-      permPoints += clamp(unused.length * 10, 0, 25);
+      permPoints += clamp(unused.length * 4, 0, 12);
       if (permTag === 'Clean') permTag = `${unused.length} Unused`;
-      highlights.push(`${unused.length} declared permission(s) have no matching code usage`);
+      highlights.push(`${unused.length} declared permission(s) appear unused (cleanup suggested)`);
     }
     if (uncertain.length > 0 || parseErrors.length > 0 || unresolvedAccesses.length > 0) {
-      permPoints += 15;
+      permPoints += 8;
       if (permTag === 'Clean') permTag = 'Uncertain';
-      highlights.push('Dynamic property access or parse errors leave some checks incomplete');
+      highlights.push('Dynamic property access or parse error prevented checking some calls');
     }
-    permPoints = clamp(permPoints, 0, 45);
-    const permPct = clamp(Math.round((permPoints / 45) * 100), 0, 100);
+    permPoints = clamp(permPoints, 0, 55);
+    const permPct = clamp(Math.round((permPoints / 55) * 100), 0, 100);
 
+    // 2. Host & Attack Surface Threat Scope (up to 35 points)
     const broadHosts = hostFindings.filter(h => h.type === 'broad-host');
     const broadCs = hostFindings.filter(h => h.type === 'broad-content-script');
     const broadExt = hostFindings.filter(h => h.type === 'broad-externally-connectable' || h.type === 'broad-web-accessible');
     const wildcards = hostFindings.filter(h => h.type === 'wildcard-domain');
-    const broadCount = broadHosts.length + broadCs.length + broadExt.length + wildcards.length;
+    const primaryBroad = broadHosts.length + broadCs.length;
+    const secondaryBroad = broadExt.length + wildcards.length;
 
     let hostPoints = 0;
     let hostTag = 'Clean';
-    if (broadCount > 0) {
-      hostPoints = clamp(18 + (broadCount - 1) * 10, 0, 30);
-      hostTag = broadCs.length > 0 || broadHosts.length > 0 ? 'All Sites' : 'Broad Wildcard';
-      if (broadHosts.length > 0) highlights.push(`Broad host permission declared (${broadHosts.map(h => h.declared).join(', ')})`);
-      if (broadCs.length > 0) highlights.push(`Content script runs on broad match pattern (${broadCs[0].declared})`);
+    if (primaryBroad > 0 || secondaryBroad > 0) {
+      hostPoints = clamp(primaryBroad * 22 + secondaryBroad * 10, 0, 35);
+      hostTag = primaryBroad > 0 ? 'All Sites' : 'Broad Wildcard';
+      if (broadHosts.length > 0) {
+        const msg = `Broad host access (${broadHosts.map(h => h.declared).join(', ')})`;
+        highlights.push(msg);
+        threats.push({ level: 'risky', category: 'Host Scope', title: msg, detail: broadHosts[0].description });
+      }
+      if (broadCs.length > 0) {
+        const msg = `Content script runs across broad websites (${broadCs[0].declared})`;
+        highlights.push(msg);
+        threats.push({ level: 'risky', category: 'Host Scope', title: msg, detail: broadCs[0].description });
+      }
+      if (broadExt.length > 0) {
+        threats.push({ level: 'risky', category: 'Surface', title: `Broad website messaging (${broadExt[0].declared})`, detail: broadExt[0].description });
+      }
     } else if (hostPermissions.some(h => h === '<all_urls>' || h === '*://*/*')) {
-      hostPoints = 18;
+      hostPoints = 22;
       hostTag = 'All Sites';
+      threats.push({ level: 'risky', category: 'Host Scope', title: 'Extension requests access to all websites', detail: 'Broad wildcard host pattern declared.' });
     }
-    const hostPct = clamp(Math.round((hostPoints / 30) * 100), 0, 100);
+    const hostPct = clamp(Math.round((hostPoints / 35) * 100), 0, 100);
 
-    const crossExfil = exfiltrationRisks.filter(r => r.scope === 'cross-file');
-    const intraExfil = exfiltrationRisks.filter(r => r.scope !== 'cross-file');
+    // 3. Data Exfiltration Threat Level (up to 90 points; storage-only stays low/caution)
+    const crossExfil = exfiltrationRisks.filter(r => r.scope === 'cross-file' && r.severity !== 'medium');
+    const highExfil = exfiltrationRisks.filter(r => r.scope !== 'cross-file' && r.severity !== 'medium');
+    const medExfil = exfiltrationRisks.filter(r => r.severity === 'medium');
     let exfilPoints = 0;
     let exfilTag = 'None';
     if (crossExfil.length > 0) {
       exfilPoints = clamp(75 + (crossExfil.length - 1) * 5, 0, 90);
       exfilTag = 'Cross-File Leak';
-      highlights.unshift('Cross-file data flow links sensitive API reads to an outbound network sink');
-    } else if (intraExfil.length > 0) {
-      exfilPoints = clamp(65 + (intraExfil.length - 1) * 5, 0, 80);
-      exfilTag = `${intraExfil.length} Leak Risk`;
-      highlights.unshift(`Sensitive API access co-occurs with outbound network requests in ${intraExfil.length} script(s)`);
+      highlights.unshift('Cross-file data flow links sensitive user data to an outbound network request');
+      for (const r of crossExfil) {
+        threats.unshift({
+          level: 'critical',
+          category: 'Data Leak',
+          title: `Cross-file exfiltration risk (${r.file})`,
+          detail: r.description,
+        });
+      }
+    } else if (highExfil.length > 0) {
+      exfilPoints = clamp(60 + (highExfil.length - 1) * 8, 0, 80);
+      exfilTag = `${highExfil.length} Leak Threat`;
+      highlights.unshift(`Sensitive user data access co-occurs with outbound network requests in ${highExfil.length} script(s)`);
+      for (const r of highExfil) {
+        threats.push({
+          level: 'mid-critical',
+          category: 'Data Leak',
+          title: `Sensitive data & network sink (${r.file})`,
+          detail: r.description,
+        });
+      }
+    } else if (medExfil.length > 0) {
+      exfilPoints = 15;
+      exfilTag = 'Storage + Net';
+      highlights.push('Extension storage access co-occurs with network requests (advisory)');
     }
     const exfilPct = clamp(Math.round((exfilPoints / 80) * 100), 0, 100);
 
+    // 4. Toxic Code & Dynamic Injection Threat Level (static HTML templates already ignored)
     const critInj = injectionRisks.filter(r => r.severity === 'critical');
     const highInj = injectionRisks.filter(r => r.severity === 'high');
     const medInj = injectionRisks.filter(r => r.severity === 'medium');
     let injPoints = 0;
     let injTag = 'None';
     if (critInj.length > 0) {
-      injPoints += clamp(60 + (critInj.length - 1) * 10, 0, 85);
+      injPoints += clamp(75 + (critInj.length - 1) * 10, 0, 90);
       injTag = `${critInj.length} Critical Sink`;
-      highlights.unshift(`${critInj.length} critical code/remote-script injection risk(s) found (${critInj[0].sink})`);
+      highlights.unshift(`${critInj.length} critical code/remote-script injection risk(s) (${critInj[0].sink})`);
+      for (const inj of critInj) {
+        threats.unshift({
+          level: 'critical',
+          category: 'Injection',
+          title: `${inj.sink} (${inj.file} L${inj.line})`,
+          detail: inj.description,
+        });
+      }
     }
     if (highInj.length > 0) {
-      injPoints += clamp(highInj.length * 22, 0, 45);
-      if (injTag === 'None') injTag = `${highInj.length} XSS Sink`;
-      if (critInj.length === 0) highlights.push(`${highInj.length} DOM/timer injection sink(s) detected (${highInj[0].sink})`);
+      injPoints += clamp(26 + (highInj.length - 1) * 10, 0, 50);
+      if (injTag === 'None') injTag = `${highInj.length} Dynamic XSS`;
+      if (critInj.length === 0) highlights.push(`${highInj.length} dynamic HTML/timer injection sink(s) detected (${highInj[0].sink})`);
+      for (const inj of highInj) {
+        threats.push({
+          level: 'risky',
+          category: 'Injection',
+          title: `Dynamic ${inj.sink} (${inj.file} L${inj.line})`,
+          detail: inj.description,
+        });
+      }
     }
     if (medInj.length > 0) {
-      injPoints += clamp(medInj.length * 8, 0, 20);
-      if (injTag === 'None') injTag = `${medInj.length} Caution`;
+      injPoints += clamp(medInj.length * 4, 0, 10);
+      if (injTag === 'None') injTag = `${medInj.length} Notice`;
     }
-    injPoints = clamp(injPoints, 0, 85);
-    const injPct = clamp(Math.round((injPoints / 85) * 100), 0, 100);
+    injPoints = clamp(injPoints, 0, 90);
+    const injPct = clamp(Math.round((injPoints / 90) * 100), 0, 100);
 
     const score = clamp(permPoints + hostPoints + exfilPoints + injPoints, 0, 100);
-    const grade = score === 0 ? 'Safe' : score < 25 ? 'Low' : score < 50 ? 'Moderate' : score < 75 ? 'High' : 'Critical';
-    const riskLabel = score === 0 ? 'SAFE' : score < 25 ? 'LOW RISK' : score < 50 ? 'MODERATE RISK' : score < 75 ? 'HIGH RISK' : 'CRITICAL';
+    const { grade, riskLabel } = gradeFromScore(score);
+    const priorityOrder = { critical: 0, 'mid-critical': 1, risky: 2 };
+    threats.sort((a, b) => (priorityOrder[a.level] ?? 9) - (priorityOrder[b.level] ?? 9));
 
-    let summary = 'Clean audit: no permission bloat, toxic injection sinks, or exfiltration indicators found.';
-    if (score >= 75) summary = 'Critical risk: multiple severe issues such as sensitive data exfiltration and code injection detected.';
-    else if (score >= 50) summary = 'High risk: sensitive data leak patterns or dangerous code injection sinks detected.';
-    else if (score >= 25) summary = 'Moderate risk: undeclared permissions, broad site access, or DOM injection sinks should be tightened.';
-    else if (score > 0) summary = 'Low risk: minor unused permissions or hardening improvements recommended.';
+    let summary = 'Safe: no critical, mid-critical, or risky threats found.';
+    if (score >= 75) summary = 'Critical threat: active code execution, cross-file data leak, or remote script loading detected.';
+    else if (score >= 50) summary = 'Mid-critical threat: sensitive data leak channel or high-risk undeclared permission detected.';
+    else if (score >= 25) summary = 'Risky patterns found: broad site permissions or dynamic DOM injection sinks need review.';
+    else if (score > 0) summary = 'Low advisory score: minor permission cleanup or routine storage+network caution only.';
 
     return {
       score,
       grade,
       riskLabel,
       summary,
+      prioritizedThreats: threats.slice(0, 12),
       categories: {
-        permissions: { score: permPct, points: permPoints, maxPoints: 45, status: catStatus(permPct), tag: permTag },
-        hostAccess: { score: hostPct, points: hostPoints, maxPoints: 30, status: catStatus(hostPct), tag: hostTag },
+        permissions: { score: permPct, points: permPoints, maxPoints: 55, status: catStatus(permPct), tag: permTag },
+        hostAccess: { score: hostPct, points: hostPoints, maxPoints: 35, status: catStatus(hostPct), tag: hostTag },
         exfiltration: { score: exfilPct, points: exfilPoints, maxPoints: 80, status: catStatus(exfilPct), tag: exfilTag },
-        injection: { score: injPct, points: injPoints, maxPoints: 85, status: catStatus(injPct), tag: injTag },
+        injection: { score: injPct, points: injPoints, maxPoints: 90, status: catStatus(injPct), tag: injTag },
       },
       highlights: [...new Set(highlights)].slice(0, 5),
     };
@@ -1213,14 +1330,17 @@
     if (sensitiveApis.length > 0 && sinks.length > 0) {
       const sourcePaths = [...new Set(sensitiveApis.map(a => a.apiPath))];
       const sinkNames = [...new Set(sinks.map(s => s.sink))];
+      const hasCriticalSource = sensitiveApis.some(a => isHighSensitivitySource(a.apiPath));
       risks.push({
         type: 'potential-exfiltration-risk',
-        severity: 'high',
+        severity: hasCriticalSource ? 'high' : 'medium',
         file: filename,
         sources: sourcePaths,
         sinks: sinkNames,
         lines: { source: sensitiveApis[0].line, sink: sinks[0].line },
-        description: `Sensitive API access (${sourcePaths.join(', ')}) co-occurs with outbound network request (${sinkNames.join(', ')}) in same file.`,
+        description: hasCriticalSource
+          ? `Sensitive API access (${sourcePaths.join(', ')}) co-occurs with outbound network request (${sinkNames.join(', ')}) in same file.`
+          : `Extension storage (${sourcePaths.join(', ')}) co-occurs with outbound request (${sinkNames.join(', ')}); review if syncing user data.`,
       });
     }
     return risks;

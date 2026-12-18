@@ -726,6 +726,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   let activeFindingFilter = 'all';
+  let activeEvidenceFilter = 'risky';
+
+  const HIGH_RISK_OR_SENSITIVE_PERMS = new Set([
+    'cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy',
+    'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger',
+    'userScripts', 'bookmarks', 'topSites', 'identity',
+  ]);
 
   const filterContainer = document.getElementById('findingFilters');
   if (filterContainer) {
@@ -744,10 +751,48 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const evidenceFilterContainer = document.getElementById('evidenceFilters');
+  if (evidenceFilterContainer) {
+    evidenceFilterContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn) return;
+      activeEvidenceFilter = btn.dataset.evFilter || 'risky';
+      evidenceFilterContainer.querySelectorAll('.filter-pill').forEach(p => {
+        p.classList.remove('active');
+        p.setAttribute('aria-pressed', 'false');
+      });
+      btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
+      const current = getActiveReport();
+      if (current) renderEvidenceTable(current);
+    });
+  }
+
+  function sortFindingsByThreat(findings = []) {
+    const order = {
+      'detected-usage-not-declared': 0,
+      'potentially-unused': 1,
+      uncertain: 2,
+      'supported-by-detected-usage': 3,
+      info: 4,
+      'unmapped-api': 5,
+    };
+    return [...findings].sort((a, b) => (order[a.label] ?? 9) - (order[b.label] ?? 9));
+  }
+
+  function isRiskyApiCall(api, undeclaredSet) {
+    if (!api) return false;
+    if (api.requiredPermission && undeclaredSet.has(api.requiredPermission)) return true;
+    if (api.requiredPermission && HIGH_RISK_OR_SENSITIVE_PERMS.has(api.requiredPermission)) return true;
+    if (api.confidence && api.confidence !== 'high') return true;
+    return false;
+  }
+
   function renderFindingsTable(report) {
+    const sorted = sortFindingsByThreat(report.findings || []);
     const filtered = activeFindingFilter === 'all'
-      ? report.findings
-      : report.findings.filter(f => f.label === activeFindingFilter);
+      ? sorted
+      : sorted.filter(f => f.label === activeFindingFilter);
 
     if (filtered.length === 0) {
       findingsBody.innerHTML = `<tr><td colspan="3" style="color: var(--text-muted); text-align: center;">No findings match filter '${escapeHtml(activeFindingFilter)}'.</td></tr>`;
@@ -914,19 +959,89 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>`;
       }).join('');
     }
+
+    const threatArea = document.getElementById('threatPriorityArea');
+    if (threatArea) {
+      const threats = p.prioritizedThreats || [];
+      if (threats.length === 0) {
+        threatArea.innerHTML = '';
+      } else {
+        const levelLabel = { critical: 'Critical', 'mid-critical': 'Mid-Critical', risky: 'Risky' };
+        threatArea.innerHTML = threats.slice(0, 6).map(t => {
+          const lvl = t.level || 'risky';
+          const cls = lvl === 'critical' ? 'threat-lvl-critical' : lvl === 'mid-critical' ? 'threat-lvl-mid-critical' : 'threat-lvl-risky';
+          return `
+            <div class="threat-row" title="${escapeHtml(t.detail || t.title)}">
+              <span class="threat-lvl ${cls}">${escapeHtml(levelLabel[lvl] || 'Risky')}</span>
+              <span class="threat-title">${escapeHtml(t.title)}</span>
+            </div>`;
+        }).join('');
+      }
+    }
+  }
+
+  function renderEvidenceTable(report) {
+    const allApis = report.detectedApis || [];
+    const undeclaredSet = new Set(
+      (report.findings || []).filter(f => f.label === 'detected-usage-not-declared').map(f => f.permission)
+    );
+    const riskyApis = allApis.filter(a => isRiskyApiCall(a, undeclaredSet));
+    const omittedCount = Math.max(0, allApis.length - riskyApis.length);
+    const rowsToShow = activeEvidenceFilter === 'all' ? allApis : riskyApis;
+
+    const metaEl = document.getElementById('evidenceMeta');
+    if (metaEl) {
+      metaEl.textContent = activeEvidenceFilter === 'risky' && omittedCount > 0
+        ? `(${riskyApis.length} shown, ${omittedCount} normal hidden)`
+        : `(${allApis.length} total)`;
+    }
+
+    if (allApis.length === 0) {
+      evidenceBody.innerHTML = `<tr><td colspan="4" style="color: var(--text-muted); text-align: center;">No WebExtension APIs called in code.</td></tr>`;
+      return;
+    }
+
+    if (rowsToShow.length === 0) {
+      evidenceBody.innerHTML = `<tr><td colspan="4" style="color: var(--text-muted); text-align: center;">No risky or sensitive API threats found (${omittedCount} routine API calls hidden). Click "All APIs" to inspect.</td></tr>`;
+      return;
+    }
+
+    evidenceBody.innerHTML = rowsToShow
+      .map(
+        a => `
+        <tr>
+          <td><span style="color: var(--text-muted); font-family: var(--mono); font-size: 10px;">${a.file ? escapeHtml(a.file) + ' ' : ''}</span>Line ${a.line}, Col ${a.column}</td>
+          <td>
+            <code>${escapeHtml(a.apiPath)}</code>
+            ${a.snippet ? `<div class="snippet-line">${escapeHtml(a.snippet)}</div>` : ''}
+          </td>
+          <td><span style="background: rgba(255,255,255,0.06); padding: 0.1rem 0.35rem; border-radius: 3px;">${escapeHtml(a.detectionMethod)}</span></td>
+          <td style="color: ${a.confidence === 'high' ? 'var(--success)' : 'var(--warning)'}; font-weight: 600;">${escapeHtml(a.confidence)}</td>
+        </tr>
+      `
+      )
+      .join('');
   }
 
   function renderResults(report) {
     resultsArea.style.display = 'block';
     activeFindingFilter = 'all';
+    activeEvidenceFilter = 'risky';
     if (filterContainer) {
       filterContainer.querySelectorAll('.filter-pill').forEach(p => {
         p.classList.toggle('active', p.dataset.filter === 'all');
       });
     }
+    if (evidenceFilterContainer) {
+      evidenceFilterContainer.querySelectorAll('.filter-pill').forEach(p => {
+        p.classList.toggle('active', p.dataset.evFilter === 'risky');
+      });
+    }
 
-    const hasExfil = (report.exfiltrationRisks?.length || 0) > 0;
-    const injectionRisks = report.injectionRisks || [];
+    const highExfilRisks = (report.exfiltrationRisks || []).filter(r => r.severity !== 'medium');
+    const allInjectionRisks = report.injectionRisks || [];
+    const injectionRisks = allInjectionRisks.filter(r => r.severity === 'critical' || r.severity === 'high');
+    const hasExfil = highExfilRisks.length > 0;
     const hasCritInj = injectionRisks.some(r => r.severity === 'critical');
     const hasInj = injectionRisks.length > 0;
     const hasUnused = report.findings.some(f => f.label === 'potentially-unused');
@@ -934,56 +1049,53 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasUnresolved = (report.unresolvedAccesses?.length || 0) > 0;
     const hasParseErrors = (report.parseErrors?.length || 0) > 0;
 
-    // Status Banner
+    // Status Banner driven by threat priority (Critical -> Mid-Critical -> Risky -> Safe)
     statusBanner.className = 'status-banner';
-    if (hasExfil) {
+    const profileScore = report.securityProfile?.score ?? 0;
+    if (profileScore >= 75 || hasCritInj || highExfilRisks.some(r => r.scope === 'cross-file')) {
       statusBanner.classList.add('status-danger');
-      statusText.textContent = 'Critical: Potential Data Exfiltration Detected';
+      statusText.textContent = hasExfil ? 'Critical: Potential Data Exfiltration Detected' : 'Critical: Toxic Code Injection Risk Detected';
       statusTag.className = 'badge badge-danger';
       statusTag.textContent = 'Critical';
-    } else if (hasCritInj) {
+    } else if (profileScore >= 50 || hasExfil || (hasUndeclared && report.securityProfile?.prioritizedThreats?.some(t => t.level === 'mid-critical'))) {
       statusBanner.classList.add('status-danger');
-      statusText.textContent = 'Critical: Toxic Code Injection Risk Detected';
+      statusText.textContent = hasExfil ? 'Mid-Critical: Sensitive Data Exfiltration Channel' : 'Mid-Critical: High-Risk Undeclared Permission';
       statusTag.className = 'badge badge-danger';
-      statusTag.textContent = 'Critical';
-    } else if (hasUndeclared) {
-      statusBanner.classList.add('status-danger');
-      statusText.textContent = 'Warning: Undeclared Permission Usage';
-      statusTag.className = 'badge badge-danger';
-      statusTag.textContent = 'Undeclared';
-    } else if (hasInj) {
+      statusTag.textContent = 'Mid-Critical';
+    } else if (hasUndeclared || hasInj || profileScore >= 25) {
       statusBanner.classList.add('status-warning');
-      statusText.textContent = 'Warning: DOM / Script Injection Sinks Detected';
+      statusText.textContent = hasUndeclared ? 'Risky: Undeclared Permission Usage' : hasInj ? 'Risky: Dynamic DOM / Timer Sink Detected' : 'Risky: Broad Host Access Scope';
       statusTag.className = 'badge badge-warning';
-      statusTag.textContent = 'Injection';
-    } else if (hasUnused) {
-      statusBanner.classList.add('status-warning');
-      statusText.textContent = 'Notice: Declared Permissions Unused';
-      statusTag.className = 'badge badge-warning';
-      statusTag.textContent = 'Unused';
+      statusTag.textContent = 'Risky';
     } else if (hasUnresolved || hasParseErrors) {
       statusBanner.classList.add('status-warning');
       statusText.textContent = 'Notice: Dynamic or Incomplete Code Analysis';
       statusTag.className = 'badge badge-warning';
       statusTag.textContent = 'Uncertain';
+    } else if (hasUnused) {
+      statusBanner.classList.add('status-safe');
+      statusText.textContent = 'Safe (Minor Cleanup: Unused Declared Permission)';
+      statusTag.className = 'badge badge-success';
+      statusTag.textContent = 'Safe';
     } else {
       statusBanner.classList.add('status-safe');
-      statusText.textContent = 'Verified: Declared Permissions Supported by Code';
+      statusText.textContent = 'Safe: No Security Threats Detected';
       statusTag.className = 'badge badge-success';
-      statusTag.textContent = 'Verified';
+      statusTag.textContent = 'Safe';
     }
 
     renderSecurityProfile(report);
 
-    // Stats
+    // Stats (preserve exact element IDs)
+    const activeThreatCount = (report.securityProfile?.prioritizedThreats || []).length;
     statApis.textContent = report.detectedApis.length;
-    statFindings.textContent = report.findings.length;
-    statExfil.textContent = report.exfiltrationRisks?.length || 0;
+    statFindings.textContent = activeThreatCount;
+    statExfil.textContent = highExfilRisks.length;
     statUnresolved.textContent = report.unresolvedAccesses.length;
 
-    // Exfiltration Card
+    // Real Data Exfiltration Cards (exclude benign routine storage+fetch advisories)
     if (hasExfil) {
-      exfilArea.innerHTML = report.exfiltrationRisks
+      exfilArea.innerHTML = highExfilRisks
         .map(
           r => `
         <div class="risk-alert-card">
@@ -1001,11 +1113,12 @@ document.addEventListener('DOMContentLoaded', () => {
       exfilArea.innerHTML = '';
     }
 
-    // Toxic Injection Card(s)
+    // Toxic Injection Card(s) — prioritize critical before high
+    const sortedInjections = [...injectionRisks].sort((a, b) => (a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1));
     const injectionArea = document.getElementById('injectionArea');
     if (injectionArea) {
       if (hasInj) {
-        injectionArea.innerHTML = injectionRisks
+        injectionArea.innerHTML = sortedInjections
           .map(
             inj => `
           <div class="injection-alert-card ${inj.severity === 'critical' ? 'is-critical' : ''}">
@@ -1024,30 +1137,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // Findings & Host Access
+    // Findings, Host Access, & Threat-Filtered Evidence
     renderFindingsTable(report);
     renderHostAccess(report);
-
-    // Evidence Body with XSS-safe snippet preview
-    if (report.detectedApis.length === 0) {
-      evidenceBody.innerHTML = `<tr><td colspan="4" style="color: var(--text-muted); text-align: center;">No WebExtension APIs called in code.</td></tr>`;
-    } else {
-      evidenceBody.innerHTML = report.detectedApis
-        .map(
-          a => `
-        <tr>
-          <td><span style="color: var(--text-muted); font-family: var(--mono); font-size: 10px;">${a.file ? escapeHtml(a.file) + ' ' : ''}</span>Line ${a.line}, Col ${a.column}</td>
-          <td>
-            <code>${escapeHtml(a.apiPath)}</code>
-            ${a.snippet ? `<div class="snippet-line">${escapeHtml(a.snippet)}</div>` : ''}
-          </td>
-          <td><span style="background: rgba(255,255,255,0.06); padding: 0.1rem 0.35rem; border-radius: 3px;">${escapeHtml(a.detectionMethod)}</span></td>
-          <td style="color: ${a.confidence === 'high' ? 'var(--success)' : 'var(--warning)'}; font-weight: 600;">${escapeHtml(a.confidence)}</td>
-        </tr>
-      `
-        )
-        .join('');
-    }
+    renderEvidenceTable(report);
 
     // Parse errors & unresolved dynamic accesses diagnostics
     const diagSection = document.getElementById('diagnosticsSection');

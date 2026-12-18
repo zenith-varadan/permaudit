@@ -284,15 +284,21 @@ function buildPages(report) {
   y = cardBottom - 12;
 
   // ── 3. KPI Strip (4 Equal Stat Boxes) ─────────────────────────────────────────
-  const exfils = report.exfiltrationRisks || [];
-  const injections = report.injectionRisks || [];
+  const exfils = (report.exfiltrationRisks || []).filter(r => r.severity !== 'medium');
+  const injections = (report.injectionRisks || []).filter(r => r.severity === 'critical' || r.severity === 'high');
   const findings = report.findings || [];
   const apis = report.detectedApis || [];
+  const highRiskSet = new Set(['cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy', 'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger', 'userScripts', 'bookmarks', 'topSites', 'identity']);
+  const undeclaredSet = new Set(findings.filter(f => f.label === 'detected-usage-not-declared').map(f => f.permission));
+  const riskyApis = apis.filter(a => (a.requiredPermission && (undeclaredSet.has(a.requiredPermission) || highRiskSet.has(a.requiredPermission))) || (a.confidence && a.confidence !== 'high'));
+  const omittedCount = Math.max(0, apis.length - riskyApis.length);
+  const findOrder = { 'detected-usage-not-declared': 0, 'potentially-unused': 1, uncertain: 2, 'supported-by-detected-usage': 3, info: 4, 'unmapped-api': 5 };
+  const sortedFindings = [...findings].sort((a, b) => (findOrder[a.label] ?? 9) - (findOrder[b.label] ?? 9));
   const kpis = [
-    { label: 'APIS DETECTED', val: String(apis.length), col: '0.07 0.12 0.22' },
-    { label: 'FINDINGS', val: String(findings.length), col: '0.07 0.12 0.22' },
-    { label: 'EXFILTRATION', val: String(exfils.length), col: exfils.length ? '0.84 0.14 0.20' : '0.02 0.58 0.40' },
-    { label: 'INJECTION SINKS', val: String(injections.length), col: injections.length ? '0.82 0.46 0.02' : '0.02 0.58 0.40' },
+    { label: 'THREAT SCORE', val: `${profile.score}/100`, col: theme.rgb },
+    { label: 'DATA LEAK THREATS', val: String(exfils.length), col: exfils.length ? '0.84 0.14 0.20' : '0.02 0.58 0.40' },
+    { label: 'RISKY INJECTIONS', val: String(injections.length), col: injections.length ? '0.82 0.46 0.02' : '0.02 0.58 0.40' },
+    { label: 'APIS SCANNED', val: String(apis.length), col: '0.07 0.12 0.22' },
   ];
   const kpiH = 42;
   kpis.forEach((k, i) => {
@@ -353,19 +359,19 @@ function buildPages(report) {
   }
 
   // ── 6. Permission Decisions Table ─────────────────────────────────────────────
-  drawSectionTitle('Permission Verification Decisions', `${findings.length} Item(s)`);
+  drawSectionTitle('Permission Verification Decisions', `${sortedFindings.length} Item(s)`);
   drawTable(
     [
       { label: 'Permission', width: 84, mono: true, bold: true },
       { label: 'Status', width: 156, mono: true },
       { label: 'Explanation', width: 292 },
     ],
-    findings.map(f => [f.permission ?? 'n/a', f.label, f.description]),
+    sortedFindings.map(f => [f.permission ?? 'n/a', f.label, f.description]),
     'No declared or detected permission findings recorded.'
   );
 
-  // ── 7. Detected API Evidence Table ────────────────────────────────────────────
-  drawSectionTitle('Detected API Evidence', `${apis.length} Call(s)`);
+  // ── 7. Risky / Sensitive API Evidence Table ───────────────────────────────────
+  drawSectionTitle('Risky & Sensitive API Calls', `${riskyApis.length} shown (${omittedCount} routine omitted)`);
   drawTable(
     [
       { label: 'Location', width: 118, mono: true },
@@ -373,8 +379,8 @@ function buildPages(report) {
       { label: 'Method', width: 114, mono: true },
       { label: 'Confidence', width: 110, bold: true },
     ],
-    apis.slice(0, 80).map(a => [`${a.file}:${a.line}`, a.apiPath, a.detectionMethod, a.confidence]),
-    'No WebExtension API calls detected in analyzed code.'
+    riskyApis.slice(0, 60).map(a => [`${a.file}:${a.line}`, a.apiPath, a.detectionMethod, a.confidence]),
+    apis.length > 0 ? `No risky API threats found (${apis.length} routine API calls omitted).` : 'No WebExtension API calls detected in analyzed code.'
   );
 
   pages.push(cmds);

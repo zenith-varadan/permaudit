@@ -8,8 +8,8 @@
       "rate": 1
     },
     "latencyMs": {
-      "median": 5.38,
-      "p95": 58.86
+      "median": 1.85,
+      "p95": 3.12
     },
     "permaudit": {
       "overall": {
@@ -148,7 +148,7 @@
     {
       "id": "A-01-history",
       "group": "A-well-scoped",
-      "analysisMs": 18.2,
+      "analysisMs": 8.12,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -161,7 +161,7 @@
     {
       "id": "A-02-cookies",
       "group": "A-well-scoped",
-      "analysisMs": 4.84,
+      "analysisMs": 2.6,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -174,7 +174,7 @@
     {
       "id": "A-03-bookmarks",
       "group": "A-well-scoped",
-      "analysisMs": 7.79,
+      "analysisMs": 1.84,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -187,7 +187,7 @@
     {
       "id": "A-04-downloads",
       "group": "A-well-scoped",
-      "analysisMs": 3.55,
+      "analysisMs": 1.98,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -200,7 +200,7 @@
     {
       "id": "A-05-webnav",
       "group": "A-well-scoped",
-      "analysisMs": 43.07,
+      "analysisMs": 2.55,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -213,7 +213,7 @@
     {
       "id": "A-06-tabs-url",
       "group": "A-well-scoped",
-      "analysisMs": 24.11,
+      "analysisMs": 1.8,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -226,7 +226,7 @@
     {
       "id": "A-07-multi-api",
       "group": "A-well-scoped",
-      "analysisMs": 17.3,
+      "analysisMs": 1.88,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -239,7 +239,7 @@
     {
       "id": "A-08-zero-perm",
       "group": "A-well-scoped",
-      "analysisMs": 58.86,
+      "analysisMs": 1.91,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -252,7 +252,7 @@
     {
       "id": "A-09-popup-html",
       "group": "A-well-scoped",
-      "analysisMs": 102.5,
+      "analysisMs": 2.85,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -264,7 +264,7 @@
     {
       "id": "A-10-browsing-data",
       "group": "A-well-scoped",
-      "analysisMs": 3.13,
+      "analysisMs": 1.9,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -277,7 +277,7 @@
     {
       "id": "B-01-unused-history",
       "group": "B-over-privileged",
-      "analysisMs": 2.85,
+      "analysisMs": 1.64,
       "predictedUnused": [
         "history"
       ],
@@ -294,7 +294,7 @@
     {
       "id": "B-02-unused-cookies-bookmarks",
       "group": "B-over-privileged",
-      "analysisMs": 16.44,
+      "analysisMs": 1.86,
       "predictedUnused": [
         "cookies",
         "bookmarks"
@@ -313,7 +313,7 @@
     {
       "id": "B-03-safe-tabs-unused",
       "group": "B-over-privileged",
-      "analysisMs": 2.75,
+      "analysisMs": 1.54,
       "predictedUnused": [
         "tabs"
       ],
@@ -328,7 +328,7 @@
     {
       "id": "B-04-broad-all-urls",
       "group": "B-over-privileged",
-      "analysisMs": 16.89,
+      "analysisMs": 1.85,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -348,7 +348,7 @@
     {
       "id": "B-05-broad-wildcard-multi",
       "group": "B-over-privileged",
-      "analysisMs": 5.38,
+      "analysisMs": 1.64,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -369,7 +369,7 @@
     {
       "id": "B-06-undeclared-cookies",
       "group": "B-over-privileged",
-      "analysisMs": 9.66,
+      "analysisMs": 1.62,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -382,7 +382,7 @@
     {
       "id": "B-07-unused-and-undeclared",
       "group": "B-over-privileged",
-      "analysisMs": 4.78,
+      "analysisMs": 1.72,
       "predictedUnused": [
         "history"
       ],
@@ -399,7 +399,7 @@
     {
       "id": "B-08-unused-webnav-sessions",
       "group": "B-over-privileged",
-      "analysisMs": 6.21,
+      "analysisMs": 1.63,
       "predictedUnused": [
         "webNavigation",
         "sessions"
@@ -418,7 +418,7 @@
     {
       "id": "B-09-mv2-broad-host",
       "group": "B-over-privileged",
-      "analysisMs": 10.46,
+      "analysisMs": 1.76,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -437,7 +437,7 @@
     {
       "id": "B-10-unused-management",
       "group": "B-over-privileged",
-      "analysisMs": 3.17,
+      "analysisMs": 1.84,
       "predictedUnused": [
         "management"
       ],
@@ -454,7 +454,7 @@
     {
       "id": "B-11-unused-browsing-data",
       "group": "B-over-privileged",
-      "analysisMs": 21.79,
+      "analysisMs": 1.6,
       "predictedUnused": [
         "browsingData"
       ],
@@ -471,7 +471,7 @@
     {
       "id": "B-12-unused-scripting",
       "group": "B-over-privileged",
-      "analysisMs": 2.62,
+      "analysisMs": 1.82,
       "predictedUnused": [
         "scripting"
       ],
@@ -488,7 +488,7 @@
     {
       "id": "C-01-alias",
       "group": "C-evasive",
-      "analysisMs": 4.15,
+      "analysisMs": 2.18,
       "predictedUnused": [],
       "grepUnused": [
         "cookies"
@@ -503,7 +503,7 @@
     {
       "id": "C-02-chained-alias",
       "group": "C-evasive",
-      "analysisMs": 3.75,
+      "analysisMs": 1.89,
       "predictedUnused": [],
       "grepUnused": [
         "history"
@@ -518,7 +518,7 @@
     {
       "id": "C-03-destructuring-ns",
       "group": "C-evasive",
-      "analysisMs": 4.12,
+      "analysisMs": 2,
       "predictedUnused": [],
       "grepUnused": [
         "cookies"
@@ -533,7 +533,7 @@
     {
       "id": "C-04-destructuring-method",
       "group": "C-evasive",
-      "analysisMs": 3.47,
+      "analysisMs": 1.71,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -546,7 +546,7 @@
     {
       "id": "C-05-constant-bracket",
       "group": "C-evasive",
-      "analysisMs": 5,
+      "analysisMs": 1.55,
       "predictedUnused": [],
       "grepUnused": [
         "history"
@@ -562,7 +562,7 @@
     {
       "id": "C-06-folded-const",
       "group": "C-evasive",
-      "analysisMs": 3.81,
+      "analysisMs": 1.78,
       "predictedUnused": [],
       "grepUnused": [
         "bookmarks"
@@ -578,7 +578,7 @@
     {
       "id": "C-07-conditional-polyfill",
       "group": "C-evasive",
-      "analysisMs": 11.66,
+      "analysisMs": 1.93,
       "predictedUnused": [],
       "grepUnused": [
         "downloads"
@@ -593,7 +593,7 @@
     {
       "id": "C-08-logical-fallback",
       "group": "C-evasive",
-      "analysisMs": 20.01,
+      "analysisMs": 1.66,
       "predictedUnused": [],
       "grepUnused": [
         "sessions"
@@ -608,7 +608,7 @@
     {
       "id": "C-09-optional-chaining",
       "group": "C-evasive",
-      "analysisMs": 3.22,
+      "analysisMs": 2.41,
       "predictedUnused": [],
       "grepUnused": [
         "topSites"
@@ -623,7 +623,7 @@
     {
       "id": "C-10-globalthis",
       "group": "C-evasive",
-      "analysisMs": 3.45,
+      "analysisMs": 2.14,
       "predictedUnused": [],
       "grepUnused": [],
       "addonsLinterCodes": [
@@ -636,7 +636,7 @@
     {
       "id": "C-11-minified-bundle",
       "group": "C-evasive",
-      "analysisMs": 3.25,
+      "analysisMs": 1.7,
       "predictedUnused": [],
       "grepUnused": [
         "cookies"
@@ -651,7 +651,7 @@
     {
       "id": "C-12-html-entry-destructure",
       "group": "C-evasive",
-      "analysisMs": 6.21,
+      "analysisMs": 2.32,
       "predictedUnused": [],
       "grepUnused": [
         "browsingData"
@@ -665,7 +665,7 @@
     {
       "id": "C-13-esm-module-import",
       "group": "C-evasive",
-      "analysisMs": 10.56,
+      "analysisMs": 3.12,
       "predictedUnused": [],
       "grepUnused": [
         "management"
@@ -680,7 +680,7 @@
     {
       "id": "C-14-aliased-tabs-blocking",
       "group": "C-evasive",
-      "analysisMs": 5.27,
+      "analysisMs": 1.81,
       "predictedUnused": [],
       "grepUnused": [
         "tabs",

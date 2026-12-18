@@ -8,7 +8,7 @@
 
 import * as walk from 'acorn-walk';
 import { resolveRelativePath } from './entrypoints.js';
-import { isSensitiveSource } from './detect-exfiltration.js';
+import { isSensitiveSource, isHighSensitivitySource } from './detect-exfiltration.js';
 
 const VENDOR_FILENAME_RE = /(?:^|\/)(?:jquery|react|react-dom|lodash|underscore|moment|dayjs|chart|d3|three|bootstrap|tailwind|jszip|acorn|pdf(?:\.worker)?|codemirror|pako|marked|prism(?:js)?|highlight(?:\.pack)?|dexie|dompurify|vue|lucide|lz-string)(?:[-.@\d]*)(?:\.min)?\.m?js$/i;
 const VENDOR_BANNER_RE = /(?:jQuery v\d|@license React|Lodash <https:\/\/lodash\.com|JSZip v\d|Acorn\b|Bootstrap v\d|CodeMirror|pako\b|Marked\b|PrismJS|Dexie\.js|DOMPurify|Vue\.js)/i;
@@ -273,10 +273,11 @@ export function detectCrossFileExfiltration(fileSummaries) {
 
     const sourcePaths = [...new Set(sourceApis.map(a => a.apiPath))];
     const sinkNames = [...new Set(sinks.map(s => s.sink))];
+    const hasHighSensitivity = sourceApis.some(a => isHighSensitivitySource(a.apiPath));
     risks.push({
       type: 'potential-exfiltration-risk',
       scope: 'cross-file',
-      severity: 'critical',
+      severity: hasHighSensitivity ? 'critical' : 'medium',
       file: `${sourceFile} -> ${sinkFile}`,
       sourceFile,
       sinkFile,
@@ -286,7 +287,9 @@ export function detectCrossFileExfiltration(fileSummaries) {
         source: sourceApis[0]?.line ?? 1,
         sink: sinks[0]?.line ?? 1,
       },
-      description: `Cross-file data flow (${via}): sensitive read (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}.`,
+      description: hasHighSensitivity
+        ? `Cross-file data flow (${via}): sensitive read (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}.`
+        : `Cross-file storage flow (${via}): extension storage (${sourcePaths.join(', ')}) in ${sourceFile} connects to outbound request (${sinkNames.join(', ')}) in ${sinkFile}; review if syncing user data.`,
       evidence: {
         sources: sourceApis.map(a => ({
           file: sourceFile,
@@ -336,6 +339,23 @@ export function detectCrossFileExfiltration(fileSummaries) {
         }
       }
     }
+
+    // Pattern 2b: Relay hub imports sensitive helper(s) from File A and network sink helper(s) from File B
+    if (fileInfo.importedSensitiveHelpers.length > 0 && fileInfo.importedSinkHelpers.length > 0) {
+      for (const impSens of fileInfo.importedSensitiveHelpers) {
+        for (const impSink of fileInfo.importedSinkHelpers) {
+          if (impSens.sourceFile !== impSink.sourceFile) {
+            addCrossFileRisk({
+              sourceFile: impSens.sourceFile,
+              sinkFile: impSink.sourceFile,
+              sourceApis: impSens.apis,
+              sinks: impSink.sinks,
+              via: `${fileInfo.file}: ${impSens.localName}() -> ${impSink.localName}()`,
+            });
+          }
+        }
+      }
+    }
   }
 
   // Pattern 3: Extension runtime messaging bridge (content/helper sends sensitive read -> background sends out)
@@ -350,7 +370,7 @@ export function detectCrossFileExfiltration(fileSummaries) {
   );
   const messageReceiversWithSinks = fileSummaries.filter(
     f =>
-      f.sinks.length > 0 &&
+      (f.sinks.length > 0 || f.importedSinkHelpers.length > 0) &&
       f.detectedApis.some(a =>
         a.apiPath.endsWith('runtime.onMessage') || a.apiPath.endsWith('runtime.onConnect')
       )
@@ -360,11 +380,15 @@ export function detectCrossFileExfiltration(fileSummaries) {
     for (const receiver of messageReceiversWithSinks) {
       if (sender.file === receiver.file) continue;
       const sensitiveApis = sender.detectedApis.filter(a => isSensitiveApiPath(a.apiPath));
+      const receiverSinks = [
+        ...receiver.sinks,
+        ...receiver.importedSinkHelpers.flatMap(h => h.sinks),
+      ];
       addCrossFileRisk({
         sourceFile: sender.file,
         sinkFile: receiver.file,
         sourceApis: sensitiveApis,
-        sinks: receiver.sinks,
+        sinks: receiverSinks,
         via: 'runtime messaging',
       });
     }

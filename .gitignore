@@ -21,6 +21,7 @@ TECH_BIBLE.md
 screenshot*.png
 audit-report.html
 audit-report.pdf
+test ext/
 
 # Logs
 npm-debug.log*

@@ -35,6 +35,32 @@
     return 'var(--success)';
   }
 
+  const HIGH_RISK_OR_SENSITIVE_PERMS = new Set([
+    'cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy',
+    'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger',
+    'userScripts', 'bookmarks', 'topSites', 'identity',
+  ]);
+
+  function sortFindingsByThreat(findings = []) {
+    const order = {
+      'detected-usage-not-declared': 0,
+      'potentially-unused': 1,
+      uncertain: 2,
+      'supported-by-detected-usage': 3,
+      info: 4,
+      'unmapped-api': 5,
+    };
+    return [...findings].sort((a, b) => (order[a.label] ?? 9) - (order[b.label] ?? 9));
+  }
+
+  function isRiskyApiCall(api, undeclaredSet) {
+    if (!api) return false;
+    if (api.requiredPermission && undeclaredSet.has(api.requiredPermission)) return true;
+    if (api.requiredPermission && HIGH_RISK_OR_SENSITIVE_PERMS.has(api.requiredPermission)) return true;
+    if (api.confidence && api.confidence !== 'high') return true;
+    return false;
+  }
+
   function severityBadgeClass(sev) {
     const s = String(sev || '').toLowerCase();
     if (s === 'critical' || s === 'high') return 'badge-danger';
@@ -48,17 +74,24 @@
       grade: 'Safe',
       riskLabel: 'SAFE',
       summary: 'Analysis summary unavailable.',
+      prioritizedThreats: [],
       categories: {},
       highlights: [],
     };
-    const exfiltrationRisks = report.exfiltrationRisks || [];
-    const injectionRisks = report.injectionRisks || [];
+    const exfiltrationRisks = (report.exfiltrationRisks || []).filter(r => r.severity !== 'medium');
+    const storageNetCautions = (report.exfiltrationRisks || []).filter(r => r.severity === 'medium');
+    const allInjectionRisks = report.injectionRisks || [];
+    const injectionRisks = allInjectionRisks.filter(r => r.severity === 'critical' || r.severity === 'high');
+    const minorInjectionCount = allInjectionRisks.length - injectionRisks.length;
     const hostFindings = report.hostFindings || [];
     const parseErrors = report.parseErrors || [];
     const unresolvedAccesses = report.unresolvedAccesses || [];
     const detectedApis = report.detectedApis || [];
-    const findings = report.findings || [];
+    const findings = sortFindingsByThreat(report.findings || []);
     const skippedVendors = report.skippedVendorFiles || [];
+    const undeclaredSet = new Set(findings.filter(f => f.label === 'detected-usage-not-declared').map(f => f.permission));
+    const riskyApis = detectedApis.filter(a => isRiskyApiCall(a, undeclaredSet));
+    const omittedNormalCount = Math.max(0, detectedApis.length - riskyApis.length);
 
     const hasExfil = exfiltrationRisks.length > 0;
     const hasCritInj = injectionRisks.some(r => r.severity === 'critical');
@@ -143,15 +176,22 @@
       })
       .join('');
 
-    const evidenceRows = detectedApis
+    const evidenceRows = riskyApis
       .map(
         a => `<tr><td><code>${escapeHtml(a.file)}</code></td><td>Line ${a.line}, Col ${a.column}</td><td><code>${escapeHtml(a.apiPath)}</code></td><td><code>${escapeHtml(a.requiredPermission ?? 'null')}</code></td><td><span class="method-tag">${escapeHtml(a.detectionMethod)}</span></td><td><span class="conf-tag conf-${escapeHtml(a.confidence)}">${escapeHtml(a.confidence)}</span></td></tr>`
       )
       .join('');
 
+    const omittedNotes = [];
+    if (omittedNormalCount > 0) omittedNotes.push(`${omittedNormalCount} normal/routine API call(s) omitted for clarity`);
+    if (storageNetCautions.length > 0) omittedNotes.push(`${storageNetCautions.length} routine storage+network notice(s)`);
+    if (minorInjectionCount > 0) omittedNotes.push(`${minorInjectionCount} low-priority DOM/inline advisory notice(s)`);
     const vendorNote =
-      skippedVendors.length > 0
-        ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped.</p>`
+      skippedVendors.length > 0 || omittedNotes.length > 0
+        ? `<p class="muted-note" style="margin-top:0.65rem;">${[
+            skippedVendors.length > 0 ? `Fast-path vendor skip: ${skippedVendors.length} verified library file(s)` : '',
+            ...omittedNotes,
+          ].filter(Boolean).map(escapeHtml).join(' &bull; ')}.</p>`
         : '';
     const versionStr = report.version || '1.2.0';
     const sourceBadgeHtml = report.storeMeta
@@ -208,10 +248,10 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;bac
 <div class="target-meta"><div><strong>Target:</strong> <code>${escapeHtml(report.fixtureId)}</code></div>${sourceBadgeHtml}<div><strong>Declared APIs:</strong> <code>${escapeHtml((report.declaredPermissions || []).join(', ') || 'none')}</code></div><div><strong>Version:</strong> <code>v${escapeHtml(versionStr)}</code></div></div></header>
 <div class="status-banner ${statusBannerClass}"><div><strong>Security Verdict</strong><div class="muted-note">${escapeHtml(profile.summary)}</div></div>${statusBadge}</div>
 <section class="profile-panel"><div class="profile-top"><div class="profile-title-wrap"><h2 style="font-size:1.08rem;">Security Profile Breakdown</h2><span class="badge ${profile.score >= 75 ? 'badge-danger' : profile.score >= 25 ? 'badge-warning' : 'badge-success'}">${escapeHtml(profile.riskLabel)}</span></div><div class="score-pill"><span class="score-val">${profile.score}</span><span class="score-max">/ 100 RISK (${escapeHtml(profile.grade)})</span></div></div><div class="meter-track"><div class="meter-fill" style="width:${profile.score}%;"></div></div><div class="cat-grid">${categoryCardsHtml}</div>${highlightsHtml}${vendorNote}</section>
-<div class="stats-grid"><div class="stat-card"><div class="stat-num">${detectedApis.length}</div><div class="stat-label">APIs Detected</div></div><div class="stat-card"><div class="stat-num">${findings.length}</div><div class="stat-label">Permission Findings</div></div><div class="stat-card"><div class="stat-num" style="color:${hasExfil ? 'var(--danger)' : 'var(--success)'};">${exfiltrationRisks.length}</div><div class="stat-label">Exfiltration Risks</div></div><div class="stat-card"><div class="stat-num" style="color:${hasInj ? 'var(--warning)' : 'var(--success)'};">${injectionRisks.length}</div><div class="stat-label">Injection Risks</div></div></div>
+<div class="stats-grid"><div class="stat-card"><div class="stat-num" style="color:${scoreAccent};">${profile.score}/100</div><div class="stat-label">Threat Score</div></div><div class="stat-card"><div class="stat-num" style="color:${hasExfil ? 'var(--danger)' : 'var(--success)'};">${exfiltrationRisks.length}</div><div class="stat-label">Data Leak Threats</div></div><div class="stat-card"><div class="stat-num" style="color:${hasInj ? 'var(--warning)' : 'var(--success)'};">${injectionRisks.length}</div><div class="stat-label">Risky Injections</div></div><div class="stat-card"><div class="stat-num">${detectedApis.length}</div><div class="stat-label">APIs Scanned</div></div></div>
 ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
-<section class="section"><div class="section-head"><h2>Declared vs Detected Permission Findings</h2></div><table><thead><tr><th>Permission</th><th>Finding Label</th><th>Explanation</th><th>Evidence</th></tr></thead><tbody>${findingsRows || '<tr><td colspan="4" class="empty-cell">No permission findings recorded.</td></tr>'}</tbody></table></section>
-<section class="section"><div class="section-head"><h2>Source Code Evidence Locations</h2></div><table><thead><tr><th>File</th><th>Location</th><th>API Member Path</th><th>Mapped Permission</th><th>Detection Method</th><th>Confidence</th></tr></thead><tbody>${evidenceRows || '<tr><td colspan="6" class="empty-cell">No WebExtension API calls detected.</td></tr>'}</tbody></table></section>
+<section class="section"><div class="section-head"><h2>Permission Verification Decisions</h2><span class="muted-note">Prioritized by risk</span></div><table><thead><tr><th>Permission</th><th>Finding Label</th><th>Explanation</th><th>Evidence</th></tr></thead><tbody>${findingsRows || '<tr><td colspan="4" class="empty-cell">No permission findings recorded.</td></tr>'}</tbody></table></section>
+<section class="section"><div class="section-head"><h2>Risky / Sensitive API Calls</h2><span class="muted-note">${riskyApis.length} shown${omittedNormalCount > 0 ? ` &bull; ${omittedNormalCount} normal calls hidden` : ''}</span></div><table><thead><tr><th>File</th><th>Location</th><th>API Member Path</th><th>Mapped Permission</th><th>Detection Method</th><th>Confidence</th></tr></thead><tbody>${evidenceRows || `<tr><td colspan="6" class="empty-cell">${detectedApis.length > 0 ? `No risky or undeclared API calls found (${omittedNormalCount} normal API calls omitted).` : 'No WebExtension API calls detected.'}</td></tr>`}</tbody></table></section>
 <footer style="margin-top:1.5rem;text-align:center;color:var(--text-muted);font-size:0.84rem;">PermAudit v${escapeHtml(versionStr)} &bull; Safe Static AST Analysis &bull; Zero Code Execution &bull; Print-ready for PDF</footer>
 </div></body></html>`;
   }
@@ -412,15 +452,18 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
     });
     y = cardBottom - 12;
 
-    const exfils = report.exfiltrationRisks || [];
-    const injections = report.injectionRisks || [];
-    const findings = report.findings || [];
+    const exfils = (report.exfiltrationRisks || []).filter(r => r.severity !== 'medium');
+    const injections = (report.injectionRisks || []).filter(r => r.severity === 'critical' || r.severity === 'high');
+    const findings = sortFindingsByThreat(report.findings || []);
     const apis = report.detectedApis || [];
+    const undeclaredSet = new Set(findings.filter(f => f.label === 'detected-usage-not-declared').map(f => f.permission));
+    const riskyApis = apis.filter(a => isRiskyApiCall(a, undeclaredSet));
+    const omittedCount = Math.max(0, apis.length - riskyApis.length);
     const kpis = [
-      { label: 'APIS DETECTED', val: String(apis.length), col: '0.07 0.12 0.22' },
-      { label: 'FINDINGS', val: String(findings.length), col: '0.07 0.12 0.22' },
-      { label: 'EXFILTRATION', val: String(exfils.length), col: exfils.length ? '0.84 0.14 0.20' : '0.02 0.58 0.40' },
-      { label: 'INJECTION SINKS', val: String(injections.length), col: injections.length ? '0.82 0.46 0.02' : '0.02 0.58 0.40' },
+      { label: 'THREAT SCORE', val: `${profile.score}/100`, col: theme.rgb },
+      { label: 'DATA LEAK THREATS', val: String(exfils.length), col: exfils.length ? '0.84 0.14 0.20' : '0.02 0.58 0.40' },
+      { label: 'RISKY INJECTIONS', val: String(injections.length), col: injections.length ? '0.82 0.46 0.02' : '0.02 0.58 0.40' },
+      { label: 'APIS SCANNED', val: String(apis.length), col: '0.07 0.12 0.22' },
     ];
     kpis.forEach((k, i) => {
       const kx = MARGIN + i * (chipW + chipGap);
@@ -472,11 +515,11 @@ ${exfiltrationHtml}${injectionHtml}${hostSectionHtml}
       'No declared or detected permission findings recorded.'
     );
 
-    drawSectionTitle('Detected API Evidence', `${apis.length} Call(s)`);
+    drawSectionTitle('Risky & Sensitive API Calls', `${riskyApis.length} shown (${omittedCount} routine omitted)`);
     drawTable(
       [{ label: 'Location', width: 118, mono: true }, { label: 'API Path', width: 190, mono: true }, { label: 'Method', width: 114, mono: true }, { label: 'Confidence', width: 110, bold: true }],
-      apis.slice(0, 80).map(a => [`${a.file}:${a.line}`, a.apiPath, a.detectionMethod, a.confidence]),
-      'No WebExtension API calls detected in analyzed code.'
+      riskyApis.slice(0, 60).map(a => [`${a.file}:${a.line}`, a.apiPath, a.detectionMethod, a.confidence]),
+      apis.length > 0 ? `No risky API threats found (${apis.length} routine API calls omitted).` : 'No WebExtension API calls detected in analyzed code.'
     );
 
     pages.push(cmds);

@@ -27,6 +27,32 @@ function severityBadgeClass(sev) {
   return 'badge-info';
 }
 
+const HIGH_RISK_OR_SENSITIVE_PERMS = new Set([
+  'cookies', 'history', 'webRequest', 'webRequestBlocking', 'proxy',
+  'management', 'browsingData', 'privacy', 'nativeMessaging', 'debugger',
+  'userScripts', 'bookmarks', 'topSites', 'identity',
+]);
+
+function sortFindingsByThreat(findings) {
+  const order = {
+    'detected-usage-not-declared': 0,
+    'potentially-unused': 1,
+    uncertain: 2,
+    'supported-by-detected-usage': 3,
+    info: 4,
+    'unmapped-api': 5,
+  };
+  return [...findings].sort((a, b) => (order[a.label] ?? 9) - (order[b.label] ?? 9));
+}
+
+function isRiskyApiCall(api, undeclaredSet) {
+  if (!api) return false;
+  if (api.requiredPermission && undeclaredSet.has(api.requiredPermission)) return true;
+  if (api.requiredPermission && HIGH_RISK_OR_SENSITIVE_PERMS.has(api.requiredPermission)) return true;
+  if (api.confidence && api.confidence !== 'high') return true;
+  return false;
+}
+
 export function generateHtmlReport(report) {
   const profile =
     report.securityProfile ||
@@ -40,14 +66,20 @@ export function generateHtmlReport(report) {
       unresolvedAccesses: report.unresolvedAccesses || [],
     });
 
-  const exfiltrationRisks = report.exfiltrationRisks || [];
-  const injectionRisks = report.injectionRisks || [];
+  const exfiltrationRisks = (report.exfiltrationRisks || []).filter(r => r.severity !== 'medium');
+  const storageNetCautions = (report.exfiltrationRisks || []).filter(r => r.severity === 'medium');
+  const allInjectionRisks = report.injectionRisks || [];
+  const injectionRisks = allInjectionRisks.filter(r => r.severity === 'critical' || r.severity === 'high');
+  const minorInjectionCount = allInjectionRisks.length - injectionRisks.length;
   const hostFindings = report.hostFindings || [];
   const parseErrors = report.parseErrors || [];
   const unresolvedAccesses = report.unresolvedAccesses || [];
   const detectedApis = report.detectedApis || [];
-  const findings = report.findings || [];
+  const findings = sortFindingsByThreat(report.findings || []);
   const skippedVendors = report.skippedVendorFiles || [];
+  const undeclaredSet = new Set(findings.filter(f => f.label === 'detected-usage-not-declared').map(f => f.permission));
+  const riskyApis = detectedApis.filter(a => isRiskyApiCall(a, undeclaredSet));
+  const omittedNormalCount = Math.max(0, detectedApis.length - riskyApis.length);
 
   const hasExfiltration = exfiltrationRisks.length > 0;
   const hasCriticalInjection = injectionRisks.some(r => r.severity === 'critical');
@@ -224,7 +256,7 @@ export function generateHtmlReport(report) {
     })
     .join('');
 
-  const evidenceRows = detectedApis
+  const evidenceRows = riskyApis
     .map(
       api => `
       <tr>
@@ -239,9 +271,16 @@ export function generateHtmlReport(report) {
     )
     .join('');
 
+  const omittedNotes = [];
+  if (omittedNormalCount > 0) omittedNotes.push(`${omittedNormalCount} normal/routine API call(s) omitted for clarity`);
+  if (storageNetCautions.length > 0) omittedNotes.push(`${storageNetCautions.length} routine storage+network notice(s)`);
+  if (minorInjectionCount > 0) omittedNotes.push(`${minorInjectionCount} low-priority DOM/inline advisory notice(s)`);
   const vendorNotice =
-    skippedVendors.length > 0
-      ? `<p class="muted-note" style="margin-top:0.65rem;">Fast-path vendor skip: ${skippedVendors.length} large verified library file(s) skipped (${escapeHtml(skippedVendors.map(v => v.file).join(', '))}).</p>`
+    skippedVendors.length > 0 || omittedNotes.length > 0
+      ? `<p class="muted-note" style="margin-top:0.65rem;">${[
+          skippedVendors.length > 0 ? `Fast-path vendor skip: ${skippedVendors.length} verified library file(s)` : '',
+          ...omittedNotes,
+        ].filter(Boolean).map(escapeHtml).join(' &bull; ')}.</p>`
       : '';
 
   const versionStr = report.version || report.prototypeVersion || '1.2.0';
@@ -537,7 +576,8 @@ export function generateHtmlReport(report) {
 
     <section class="section">
       <div class="section-head">
-        <h2>Source Code Evidence Locations</h2>
+        <h2>Risky / Sensitive API Calls</h2>
+        <span class="muted-note">${riskyApis.length} shown (${omittedNormalCount} normal calls hidden)</span>
       </div>
       <table>
         <thead>
@@ -551,7 +591,7 @@ export function generateHtmlReport(report) {
           </tr>
         </thead>
         <tbody>
-          ${evidenceRows || '<tr><td colspan="6" class="empty-cell">No WebExtension API calls detected.</td></tr>'}
+          ${evidenceRows || `<tr><td colspan="6" class="empty-cell">${detectedApis.length > 0 ? `No risky API threats found (${detectedApis.length} routine API calls omitted).` : 'No WebExtension API calls detected.'}</td></tr>`}
         </tbody>
       </table>
     </section>
