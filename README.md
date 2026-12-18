@@ -43,19 +43,20 @@ Parses extension manifests, HTML entry points, and JavaScript sources with Acorn
 2. **Public Extension Store Analyzer (`Public Store` tab & `--store` CLI):**
    - Inspect public **Firefox Add-ons (AMO)** URLs/slugs/IDs, **Chrome Web Store** URLs/32-char IDs, **Microsoft Edge Add-ons** URLs/`edge:` IDs, **Opera Add-ons** URLs, or direct `.xpi`/`.crx`/`.zip` package links across Firefox, Chrome, Brave, and Edge without installing them.
    - Automatically resolves localized `__MSG_...__` extension names from `_locales/*/messages.json` and falls back cleanly from CWS 204 to Microsoft Edge for shared 32-char Chromium IDs.
-3. **Security Profile, Risk Scoring & Permission Verification:**
-   - Computes a transparent `0–100` risk score (`Safe`, `Low`, `Moderate`, `High`, `Critical`) across Permissions, Host Scope, Data Leak, and Injection.
+3. **Threat-Driven Security Profile & Prioritized Findings:**
+   - Computes a `0–100` threat score (`Safe`, `Low`, `Risky`, `Mid-Critical`, `Critical`) strictly from real threat severity across Permissions, Host Scope, Data Leak, and Injection — normal supported API calls add `0` risk points.
+   - Surfaces a prioritized **Critical → Mid-Critical → Risky** threat list and defaults the code evidence table to **Risky Only** (with a one-click **All APIs** toggle), hiding routine normal calls unless requested.
    - Flags `potentially-unused`, `supported-by-detected-usage`, `detected-usage-not-declared`, and `unmapped-api` across MV2/MV3 namespaces (`offscreen`, `sidePanel`, `tabGroups`, `userScripts`, `debugger`, `cookies`, `history`, etc.).
    - Applies contextual rules for `tabs` (reading `url`/`title`/`favIconUrl` or `captureVisibleTab`), `webRequestBlocking` (`'blocking'` flag), `clipboardRead`/`clipboardWrite`, `geolocation`, and `unlimitedStorage`/`background`.
 4. **Alias, Destructuring, Cross-File & Bundle Resilience:**
-   - Resolves namespace aliases (`const b = browser`), reassigned aliases (`let api; api = browser`), chained aliases, conditional/IIFE polyfills (`(() => browser || chrome)()`), global wrappers (`window.browser`, `globalThis.browser`), destructured namespaces/methods, optional chaining (`browser?.cookies`), folded string constants, and ES module / CommonJS cross-file exports.
+   - Resolves namespace aliases (`const b = browser`), reassigned aliases (`let api; api = browser`), chained aliases, conditional/IIFE polyfills (`(() => browser || chrome)()`), global wrappers (`window.browser`, `globalThis.browser`), destructured namespaces/methods, optional chaining (`browser?.cookies`), folded string constants, and ES module / CommonJS cross-file exports & multi-hop relays.
    - Fast-filters unmistakable large (>100 KB) third-party vendor libraries and flags dynamic lookups (`browser[ns][method]()`) honestly as `uncertain`.
 5. **Host Attack Surface & Toxic Injection Protection:**
    - Separates MV2/MV3 API permissions from host patterns (`<all_urls>`, `host_permissions`), inspects `content_scripts`, `externally_connectable`, and `web_accessible_resources`, and narrows broad hosts safely from observed static URLs.
-   - Detects dangerous sinks: `eval()`, `new Function()`, string timers, DOM XSS (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`), `executeScript({ code })`, wildcard `postMessage('*')`, and remote/inline HTML `<script>` tags.
+   - Detects dynamic dangerous sinks (`eval()`, `new Function()`, string timers, dynamic `.innerHTML` / `.outerHTML` / `insertAdjacentHTML` / `createContextualFragment` / `document.write`, `executeScript({ code })`, wildcard `postMessage('*')`, and remote/inline HTML `<script>` tags) while skipping harmless static HTML template literals.
 6. **Malicious Exfiltration Co-Occurrence & Offline Reports:**
-   - Flags intra-file and cross-file/message-passing flows where sensitive API reads (`cookies`, `history`, `storage`, `bookmarks`, `topSites`, `identity`) connect to outbound network sinks (`fetch`, wrapped/aliased `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`).
-   - Export deterministic JSON, standalone HTML, and executive PDF 1.4 reports directly from the UI or CLI (`--html`, `--pdf`).
+   - Flags intra-file and cross-file/message-passing flows where sensitive API reads (`cookies`, `history`, `bookmarks`, `topSites`, `identity`) connect to outbound network sinks (`fetch`, wrapped/aliased `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`), while treating routine extension `storage` + `fetch()` syncing calmly as low advisory caution.
+   - Export deterministic JSON, standalone HTML, and executive PDF 1.4 reports directly from the UI or CLI (`--html`, `--pdf`) with `Risky & Sensitive API Calls` prioritized and routine calls summarized.
 
 ---
 
