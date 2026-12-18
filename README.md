@@ -1,11 +1,23 @@
 # PermAudit — WebExtension Security & Permission Auditor
 
+[![PermAudit CI](https://github.com/zenith-varadan/permaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/zenith-varadan/permaudit/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Offline, zero-permission Manifest V3 extension and Node.js static-analysis auditor for WebExtensions.  
 Parses extension manifests, HTML entry points, and JavaScript sources with Acorn AST analysis to verify declared permissions against code evidence, narrow broad host patterns, and flag potential data exfiltration.
 
 **Version:** 1.2.0  
+**License:** [MIT](LICENSE)  
 **Node.js requirement:** ≥ 20.0.0  
 **Safety guarantee:** 100% static analysis. Analyzed code is **never executed**, PermAudit requests **zero required browser permissions** (only optional store-host access when you explicitly click **Fetch & Audit Public Package** in the Public Store tab), and local audits make zero network requests.
+
+---
+
+## UI Previews
+
+| Full Tab Security Dashboard | Public Store Extension Analyzer |
+|---|---|
+| ![PermAudit Full Tab Dashboard](.github/assets/preview-full-tab.png) | ![PermAudit Public Store Analyzer](.github/assets/preview-store-tab.png) |
 
 ---
 
@@ -82,7 +94,7 @@ Benchmarked across 36 synthetic extensions (10 well-scoped, 12 over-privileged, 
 | Grep Baseline | 39.1% | 90.0% | 54.5% | 42.4% (87.5% on evasive code) |
 | Mozilla `addons-linter` | 100.0% | 0.0% | 0.0% | 0.0% |
 
-- **Median analysis latency:** 2.61 ms (p95: 4.06 ms)
+- **Median analysis latency:** 1.5–5.5 ms across fixtures
 - **Host narrowing agreement:** 3/3 (100.0%)
 
 ---

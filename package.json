@@ -20,7 +20,7 @@
     "acorn-walk": "^8.3.4",
     "jszip": "^3.10.2"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "addons-linter": "^10.16.0"

@@ -1,0 +1,42 @@
+name: PermAudit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-verify:
+    name: Tests, Eval, UI & Extension Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & integration test suite
+        run: npm test
+
+      - name: Run 36-fixture evaluation benchmark
+        run: npm run eval
+
+      - name: Validate WebExtension manifest with addons-linter
+        run: npx addons-linter extension/
+
+      - name: Install Playwright Chromium & run UI tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:ui
+
+      - name: Build & self-verify distributable packages
+        run: npm run package
