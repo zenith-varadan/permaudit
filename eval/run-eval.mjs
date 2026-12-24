@@ -1,7 +1,10 @@
 /**
  * eval/run-eval.mjs
- * Evaluates PermAudit vs Baselines (Naive Grep + Mozilla addons-linter) across
- * all 36 labelled corpus extensions (Groups A, B, C) and saves metrics + raw logs.
+ * Evaluates PermAudit vs a simple Regex/Grep baseline across 36 synthetic
+ * labelled extensions (Groups A, B, C; 10 positive unused, 33 negative used).
+ * Mozilla addons-linter is also run for scope reference only (it checks manifest
+ * schema/policy rules rather than unused declared permissions, so it is NOT
+ * scored in the unused-permission F1 matrix).
  */
 
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from 'fs';
@@ -64,7 +67,7 @@ async function runAddonsLinterBaseline(fixture) {
     });
     const res = await linter.run();
     const allMsgs = [...(res.errors || []), ...(res.warnings || []), ...(res.notices || [])];
-    const permCodes = allMsgs.filter(m => /PERM|UNUSED/i.test(m.code || '') || /unused permission/i.test(m.message || ''));
+    const permCodes = allMsgs.filter(m => /UNUSED/i.test(m.code || '') || /unused permission/i.test(m.message || ''));
     return {
       totalMessages: allMsgs.length,
       codes: allMsgs.map(m => m.code),
@@ -101,10 +104,11 @@ async function main() {
   const fixtures = loadAllFixtures();
   const permauditByGroup = { 'A-well-scoped': [], 'B-over-privileged': [], 'C-evasive': [] };
   const grepByGroup = { 'A-well-scoped': [], 'B-over-privileged': [], 'C-evasive': [] };
-  const linterByGroup = { 'A-well-scoped': [], 'B-over-privileged': [], 'C-evasive': [] };
   const timingsMs = [];
   let hostChecked = 0;
   let hostAgreed = 0;
+  let linterTotalMessages = 0;
+  let linterUnusedFlagged = 0;
   const rawLogs = [];
 
   for (const fx of fixtures) {
@@ -119,12 +123,13 @@ async function main() {
     );
     const grepUnused = new Set(runGrepBaseline(fx));
     const linterRes = await runAddonsLinterBaseline(fx);
+    linterTotalMessages += linterRes.totalMessages;
+    linterUnusedFlagged += linterRes.unusedDetected.length;
 
     for (const perm of apiPermissions) {
       const expectedUnused = fx.groundTruth.unusedPermissions.includes(perm);
       permauditByGroup[fx.group].push({ id: fx.id, perm, expectedUnused, predictedUnused: predictedUnused.has(perm) });
       grepByGroup[fx.group].push({ id: fx.id, perm, expectedUnused, predictedUnused: grepUnused.has(perm) });
-      linterByGroup[fx.group].push({ id: fx.id, perm, expectedUnused, predictedUnused: false });
     }
 
     const expectedHosts = fx.groundTruth.expectedBroadHostNarrowing || {};
@@ -149,11 +154,14 @@ async function main() {
 
   const allPermDecisions = Object.values(permauditByGroup).flat();
   const allGrepDecisions = Object.values(grepByGroup).flat();
-  const allLinterDecisions = Object.values(linterByGroup).flat();
+  const positiveCount = allPermDecisions.filter(d => d.expectedUnused).length;
+  const negativeCount = allPermDecisions.length - positiveCount;
 
   const summary = {
+    corpusType: 'synthetic-self-authored',
     corpusSize: fixtures.length,
     totalPermissionDecisions: allPermDecisions.length,
+    classBalance: { positiveUnused: positiveCount, negativeUsed: negativeCount },
     hostNarrowingAgreement: { agreed: hostAgreed, total: hostChecked, rate: hostChecked > 0 ? hostAgreed / hostChecked : 1 },
     latencyMs: {
       median: Number(percentile(timingsMs, 50).toFixed(2)),
@@ -167,39 +175,51 @@ async function main() {
       overall: computeStats(allGrepDecisions),
       byGroup: Object.fromEntries(Object.entries(grepByGroup).map(([g, d]) => [g, computeStats(d)])),
     },
-    addonsLinterBaseline: {
-      overall: computeStats(allLinterDecisions),
-      byGroup: Object.fromEntries(Object.entries(linterByGroup).map(([g, d]) => [g, computeStats(d)])),
+    addonsLinterScopeNote: {
+      status: 'not-applicable-for-unused-permission-f1',
+      reason: 'Mozilla addons-linter validates manifest schema and store policy rules; it does not perform unused-permission detection against JS AST usage.',
+      totalLintMessages: linterTotalMessages,
+      unusedPermissionMessages: linterUnusedFlagged,
     },
   };
 
   writeFileSync(join(RESULTS_DIR, 'metrics.json'), JSON.stringify({ summary, rawLogs }, null, 2));
 
   const fmtPct = v => `${(v * 100).toFixed(1)}%`;
+  const po = summary.permaudit.overall;
+  const go = summary.grepBaseline.overall;
   const md = [
-    '# PermAudit Evaluation Results (36-Fixture Corpus)',
+    '# PermAudit Synthetic Evaluation Results (36-Fixture Corpus)',
     '',
-    `- **Corpus size:** ${summary.corpusSize} extensions (${summary.totalPermissionDecisions} declared-permission decisions)`,
+    `- **Dataset type:** Synthetic, project-authored fixtures (not a real-world store sample)`,
+    `- **Corpus size:** ${summary.corpusSize} extensions (${summary.totalPermissionDecisions} permission decisions: ${positiveCount} positive unused, ${negativeCount} negative used)`,
     `- **Median analysis time:** ${summary.latencyMs.median} ms (p95: ${summary.latencyMs.p95} ms)`,
     `- **Host narrowing agreement:** ${hostAgreed}/${hostChecked} (${fmtPct(summary.hostNarrowingAgreement.rate)})`,
     '',
-    '## Unused-Permission Detection Comparison',
+    '## Unused-Permission Detection vs Simple Regex Baseline',
     '',
-    '| Tool | Group | Precision | Recall | F1 | False Positive Rate (FPR) |',
-    '|---|---|:---:|:---:|:---:|:---:|',
+    '| Tool | Group | TP | FP | FN | TN | Precision | Recall | F1 | FPR |',
+    '|---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|',
     ...['A-well-scoped', 'B-over-privileged', 'C-evasive'].flatMap(g => {
       const p = summary.permaudit.byGroup[g];
       const gr = summary.grepBaseline.byGroup[g];
-      const al = summary.addonsLinterBaseline.byGroup[g];
       return [
-        `| **PermAudit** | ${g} | ${fmtPct(p.precision)} | ${fmtPct(p.recall)} | ${fmtPct(p.f1)} | ${fmtPct(p.fpr)} |`,
-        `| Grep Baseline | ${g} | ${fmtPct(gr.precision)} | ${fmtPct(gr.recall)} | ${fmtPct(gr.f1)} | ${fmtPct(gr.fpr)} |`,
-        `| addons-linter | ${g} | ${fmtPct(al.precision)} | ${fmtPct(al.recall)} | ${fmtPct(al.f1)} | ${fmtPct(al.fpr)} |`,
+        `| **PermAudit** | ${g} | ${p.tp} | ${p.fp} | ${p.fn} | ${p.tn} | ${fmtPct(p.precision)} | ${fmtPct(p.recall)} | ${fmtPct(p.f1)} | ${fmtPct(p.fpr)} |`,
+        `| Regex Baseline | ${g} | ${gr.tp} | ${gr.fp} | ${gr.fn} | ${gr.tn} | ${fmtPct(gr.precision)} | ${fmtPct(gr.recall)} | ${fmtPct(gr.f1)} | ${fmtPct(gr.fpr)} |`,
       ];
     }),
-    `| **PermAudit** | **Overall** | **${fmtPct(summary.permaudit.overall.precision)}** | **${fmtPct(summary.permaudit.overall.recall)}** | **${fmtPct(summary.permaudit.overall.f1)}** | **${fmtPct(summary.permaudit.overall.fpr)}** |`,
-    `| Grep Baseline | Overall | ${fmtPct(summary.grepBaseline.overall.precision)} | ${fmtPct(summary.grepBaseline.overall.recall)} | ${fmtPct(summary.grepBaseline.overall.f1)} | ${fmtPct(summary.grepBaseline.overall.fpr)} |`,
-    `| addons-linter | Overall | ${fmtPct(summary.addonsLinterBaseline.overall.precision)} | ${fmtPct(summary.addonsLinterBaseline.overall.recall)} | ${fmtPct(summary.addonsLinterBaseline.overall.f1)} | ${fmtPct(summary.addonsLinterBaseline.overall.fpr)} |`,
+    `| **PermAudit** | **Overall** | **${po.tp}** | **${po.fp}** | **${po.fn}** | **${po.tn}** | **${fmtPct(po.precision)}** | **${fmtPct(po.recall)}** | **${fmtPct(po.f1)}** | **${fmtPct(po.fpr)}** |`,
+    `| Regex Baseline | Overall | ${go.tp} | ${go.fp} | ${go.fn} | ${go.tn} | ${fmtPct(go.precision)} | ${fmtPct(go.recall)} | ${fmtPct(go.f1)} | ${fmtPct(go.fpr)} |`,
+    '',
+    '## Complementary Tool Check (Not Scored in Unused-Permission Matrix)',
+    '',
+    `- **Mozilla \`addons-linter\`:** **N/A** for unused-permission F1 (different objective: manifest schema and policy validation). Executed across all ${summary.corpusSize} fixtures: ${linterTotalMessages} total lint messages, ${linterUnusedFlagged} unused-permission findings.`,
+    '',
+    '## Evaluation Limitations',
+    '',
+    '- Synthetic fixtures only test known API/alias/evasion patterns; they do **not** measure real-world accuracy across arbitrary store extensions.',
+    '- Class balance is small (10 positive unused cases, 33 negative used cases).',
+    '- Ground truth labels were authored with the corpus rather than independently annotated.',
   ].join('\n');
 
   writeFileSync(join(RESULTS_DIR, 'metrics.md'), md);
